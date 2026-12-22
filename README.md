@@ -15,7 +15,7 @@ a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 > [Rendimiento](#rendimiento) antes de probar. Los informes con el archivo `fba_log.txt` son bienvenidos.
 
 <p align="center">
-  <img src="png/preview.png" alt="ViZoRRetrogames Logo" width="550">
+  <img src="preview.png" alt="ViZoRRetrogames Logo" width="550">
 </p>
 ---
 
