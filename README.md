@@ -14,7 +14,9 @@ a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 > ⚠️ **Versión BETA (v0.40).** No todos los sistemas van igual de rápidos: mira
 > [Rendimiento](#rendimiento) antes de probar. Los informes con el archivo `fba_log.txt` son bienvenidos.
 
-
+<p align="center">
+  <img src="png/preview.png" alt="ViZoRRetrogames Logo" width="550">
+</p>
 ---
 
 ## Español
