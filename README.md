@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="preview.png" alt="Preview" width="550">
+</p>
+
 # FBA-PS2 — FB Alpha para PlayStation 2 (BETA)
 
 **[Español](#español) · [English](#english)**
@@ -13,10 +17,6 @@ a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 
 > ⚠️ **Versión BETA (v0.40).** No todos los sistemas van igual de rápidos: mira
 > [Rendimiento](#rendimiento) antes de probar. Los informes con el archivo `fba_log.txt` son bienvenidos.
-
-<p align="center">
-  <img src="preview.png" alt="ViZoRRetrogames Logo" width="550">
-</p>
 ---
 
 ## Español
