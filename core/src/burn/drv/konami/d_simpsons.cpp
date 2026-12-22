@@ -6,6 +6,9 @@
 #include "burn_ym2151.h"
 #include "konami_intf.h"
 #include "konamiic.h"
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+#endif
 #include "k053260.h"
 #include "eeprom.h"
 
@@ -486,6 +489,9 @@ static INT32 DrvInit()
 
 	K053247Init(DrvGfxROM1, DrvGfxROMExp1, 0x3fffff, DrvK053247Callback, 0x03 /* shadows & highlights */);
 	K053247SetSpriteOffset(-59, -39);
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(16384);		// el GS dibuja (ver DrvDraw)
+#endif
 
 	BurnYM2151Init(3579545);
 	BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_1, 1.00, BURN_SND_ROUTE_BOTH);
@@ -544,6 +550,18 @@ static void simpsons_objdma()
 	if (num_inactive) do { *dst = 0; dst += 8; } while (--num_inactive);
 }
 
+#if defined(BUILD_PS2)
+static INT32 SimpsonsSpriteZ(INT32 pri)
+{
+	switch (pri) {
+		case 0xfe: return 1;
+		case 0xfc: return 3;
+		case 0xf0: return 5;
+		default: return 7;
+	}
+}
+#endif
+
 static INT32 DrvDraw()
 {
 	KonamiRecalcPalette(DrvPalRAM, DrvPalette, 0x1000);
@@ -566,6 +584,28 @@ static INT32 DrvDraw()
 	layer[2] = 2;
 
 	konami_sortlayers3(layer,layerpri);
+
+#if defined(BUILD_PS2)
+	if (nPS2GsSupported && nPS2GsWanted) {
+		// Lista para el GS (como BlswhstlDraw en d_tmnt.cpp): las capas apuntan su
+		// profundidad (2, 4, 6 de atras adelante) y cada sprite se pinta solo donde
+		// su profundidad es mayor: mascara 0xfe -> 1, 0xfc -> 3, 0xf0 -> 5, 0x00 -> 7
+		PS2GsBegin();
+		K052109PS2GsBank();
+		K053247PS2GsBank();
+		PS2GsSetPalette(DrvPalette, 0x800 / 16, 0);
+		nPS2GsShadowAlpha = 50;
+		pPS2GsSpriteZ = SimpsonsSpriteZ;
+		PS2GsFill(16 * bg_colorbase, 0, 0, nScreenWidth, nScreenHeight);
+		nPS2GsCurZFlags = PS2GS_ZWRITE;
+		for (INT32 k = 0; k < 3; k++) {
+			nPS2GsCurZ = 2 + 2 * k;
+			if (nBurnLayer & (1 << k)) K052109RenderLayer(layer[k], 0, 1 << k);
+		}
+		if (nSpriteEnable & 1) K053247SpritesRender();
+		return 0;
+	}
+#endif
 
 	KonamiClearBitmaps(DrvPalette[16 * bg_colorbase]);
 
@@ -610,7 +650,7 @@ static INT32 DrvFrame()
 		if ((DrvInputs[3] & 0x03) == 0) DrvInputs[3] |= 0x03;
 	}
 
-	INT32 nInterleave = nBurnSoundLen;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nBurnSoundLen);
 	INT32 nSoundBufferPos = 0;
 	INT32 nCyclesTotal[2] = { 3000000 / 60, 3579545 / 60 };
 	
@@ -638,7 +678,7 @@ static INT32 DrvFrame()
 		nCyclesSegment = ZetRun(nCyclesSegment);
 		nCyclesDone[1] += nCyclesSegment;
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);

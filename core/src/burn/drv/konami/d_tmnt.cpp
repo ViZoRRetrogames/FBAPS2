@@ -13,8 +13,6 @@ INT32 nBurnPS2SpeedHacks = 3;
 // veces por frame) en vez de en cada uno: el trabajo es el mismo pero se
 // ahorra el coste fijo de cada llamada. Los temporizadores del YM2151 avanzan
 // con el sonido generado, asi que como mucho llegan 0.5 ms tarde.
-INT32 nPS2SndBatch = 8;
-#define PS2_SND_SLICE(i, n) ((n) < 128 || nPS2SndBatch <= 1 || (((i) % nPS2SndBatch) == nPS2SndBatch - 1) || ((i) == (n) - 1))
 static INT32 Ps2TilePO[4] = { 24, 16, 8, 0 };
 static INT32 Ps2TileXO[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 static INT32 Ps2TileYO[8] = { 0, 32, 64, 96, 128, 160, 192, 224 };
@@ -4740,6 +4738,9 @@ static INT32 MiaInit()
 	K052109Init(DrvTileRom, DrvTiles, 0x03ffff);
 	K052109SetCallback(K052109MiaCallback);
 	K051960Init(DrvSpriteRom, DrvSprites, 0x0fffff);
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(16384);		// el GS dibuja (ver TmntDraw)
+#endif
 	K051960SetCallback(K051960MiaCallback);
 
 	// Load 68000 Program Roms
@@ -4837,6 +4838,9 @@ static INT32 CuebrickInit()
 	K052109SetCallback(K052109CuebrickCallback);
 
 	K051960Init(DrvSpriteRom, DrvSprites, 0x03ffff);
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(16384);		// el GS dibuja (ver TmntDraw)
+#endif
 	K051960SetCallback(K051960CuebrickCallback);
 
 	// Load 68000 Program Roms
@@ -4997,6 +5001,9 @@ static INT32 SsridersInit()
 	K052109AdjustScroll(8, 0);
 
 	K053245Init(0, DrvSpriteRom, DrvSprites, 0x1fffff, K053245LgtnfghtCallback);
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(16384);		// el GS dibuja (ver BlswhstlDraw)
+#endif
 	K053245SetSpriteOffset(0, -112, 16);
 	K05324xSetZRejection(0);
 
@@ -5168,6 +5175,9 @@ static INT32 LgtnfghtInit()
 	K052109AdjustScroll(8, 0);
 
 	K053245Init(0, DrvSpriteRom, DrvSprites, 0x0fffff, K053245LgtnfghtCallback);
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(16384);		// el GS dibuja (ver BlswhstlDraw)
+#endif
 	K053245SetSpriteOffset(0, -112, 16);
 	K05324xSetZRejection(0);
 
@@ -6020,7 +6030,7 @@ static INT32 Tmnt2ZetIsIdle()
 static INT32 TmntFrame()
 {
 #if defined(BUILD_PS2)
-	INT32 nInterleave = nTmntPS2Interleave ? nTmntPS2Interleave : nBurnSoundLen;	// PS2: 256 cortes por frame en vez de uno por muestra (533)
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nTmntPS2Interleave ? nTmntPS2Interleave : nBurnSoundLen);	// PS2: 256 cortes por frame en vez de uno por muestra (533)
 #else
 	INT32 nInterleave = nBurnSoundLen;
 #endif
@@ -6126,7 +6136,7 @@ static INT32 TmntFrame()
 
 static INT32 MiaFrame()
 {
-	INT32 nInterleave = nBurnSoundLen;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nBurnSoundLen);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) DrvDoReset();
@@ -6303,7 +6313,7 @@ static INT32 BlswhstlFrame()
 
 static INT32 SsridersFrame()
 {
-	INT32 nInterleave = 256;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(256);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) SsridersDoReset();
@@ -6326,8 +6336,8 @@ static INT32 SsridersFrame()
 		nNext = (i + 1) * nCyclesTotal[nCurrentCPU] / nInterleave;
 		nCyclesSegment = nNext - nCyclesDone[nCurrentCPU];
 		nCyclesDone[nCurrentCPU] += SekRun(nCyclesSegment);
-		if (i == 19) DrvVBlank = 0;
-		if (i == 240) DrvVBlank = 1;
+		if (i == 19 * nInterleave / 256) DrvVBlank = 0;
+		if (i == 240 * nInterleave / 256) DrvVBlank = 1;
 		SekClose();
 
 		// Run Z80
@@ -6370,7 +6380,7 @@ static INT32 SsridersFrame()
 
 static INT32 Thndrx2Frame()
 {
-	INT32 nInterleave = 100;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(100);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) SsridersDoReset();
@@ -6435,7 +6445,7 @@ static INT32 Thndrx2Frame()
 
 static INT32 LgtnfghtFrame()
 {
-	INT32 nInterleave = 100;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(100);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) SsridersDoReset();
@@ -6500,7 +6510,7 @@ static INT32 LgtnfghtFrame()
 
 static INT32 Tmnt2Frame()
 {
-	INT32 nInterleave = 262;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(262);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) SsridersDoReset();
@@ -6536,11 +6546,11 @@ static INT32 Tmnt2Frame()
 #else
 		nCyclesDone[nCurrentCPU] += SekRun(nCyclesSegment);
 #endif
-		if (i == 19) DrvVBlank = 0;
-		if (i == 243) DrvVBlank = 1;
-		if (i == 243 && K052109_irq_enabled) SekSetIRQLine(4, CPU_IRQSTATUS_AUTO);
+		if (i == 19 * nInterleave / 262) DrvVBlank = 0;
+		if (i == 243 * nInterleave / 262) DrvVBlank = 1;
+		if (i == 243 * nInterleave / 262 && K052109_irq_enabled) SekSetIRQLine(4, CPU_IRQSTATUS_AUTO);
 #if defined(BUILD_PS2)
-		if (i == 243) { Tmnt2SekIdle = 0; Tmnt2SekIdleCount = 0; }	// tras la IRQ vuelve a trabajar
+		if (i == 243 * nInterleave / 262) { Tmnt2SekIdle = 0; Tmnt2SekIdleCount = 0; }	// tras la IRQ vuelve a trabajar
 #endif
 		SekClose();
 		
@@ -6589,7 +6599,7 @@ static INT32 Tmnt2Frame()
 
 static INT32 PunkshotFrame()
 {
-	INT32 nInterleave = 256;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(256);
 	INT32 nSoundBufferPos = 0;
 
 	if (DrvReset) PunkshotDoReset();

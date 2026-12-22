@@ -1839,6 +1839,10 @@ static void check_irqs()
 static INLINE void burn_cycles(int cycles)
 {
 	/* Update Timer (if any timers are running) */
+#if defined(BUILD_PS2)
+	/* con los temporizadores parados no hay nada que contar */
+	if ((TCON & 0x50) || (TMOD & 3) == 3 || (mcs51_state.features & FEATURE_I8052))
+#endif
 	update_timers(cycles);
 
 	/* Update Serial (only for mode 0) */
@@ -1968,6 +1972,8 @@ void mcs51_set_irq_line(int irqline, int state)
 }
 
 /* Execute cycles - returns number of cycles actually run */
+INT32 ps2_mcs51_idle = 1;
+
 INT32 mcs51Run(int cycles) // divide cycles by 12! -dink
 {
 	UINT8 op;
@@ -2017,6 +2023,24 @@ INT32 mcs51Run(int cycles) // divide cycles by 12! -dink
 			return 0;
 
 		burn_cycles(mcs51_state.inst_cycles);
+
+#if defined(BUILD_PS2)
+		/* PS2: un salto a si mismo (SJMP $, JB bit,$, JNB bit,$, JC/JNC/JZ/JNZ $,
+		   LJMP $, AJMP $) solo espera algo de fuera. Dentro de este tramo no puede
+		   cambiar nada (temporizadores parados, serie parada, ninguna interrupcion
+		   tomada), asi que se gastan de golpe los ciclos que quedan, los mismos que
+		   se gastarian repitiendolo. */
+		if (PC == PPC && mcs51_state.icount > 0 && ps2_mcs51_idle &&
+			(op == 0x20 || op == 0x30 || op == 0x80 || op == 0x02 || (op & 0x1f) == 0x01 ||
+			 op == 0x40 || op == 0x50 || op == 0x60 || op == 0x70) &&
+			!(TCON & 0x50) && (TMOD & 3) != 3 && !(SCON & 0x13) &&
+			!(mcs51_state.features & (FEATURE_I8052 | FEATURE_DS5002FP)) && !mcs51_state.uart.bits_to_send)
+		{
+			INT32 ic = mcs51_cycles[op];
+			mcs51_state.icount -= ((mcs51_state.icount + ic - 1) / ic) * ic;
+			break;
+		}
+#endif
 
 		/* decrement the timed access window */
 		if (mcs51_state.features & FEATURE_DS5002FP)

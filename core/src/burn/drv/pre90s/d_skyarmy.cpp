@@ -612,7 +612,7 @@ static INT32 DrvFrame()
 		if (i != (nInterleave - 1) && nmi_enable) ZetNmi(); //if(state->nmi) cpu_set_input_line(device,INPUT_LINE_NMI, PULSE_LINE);
 
 		// Render Sound Segment
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			AY8910Render(pSoundBuf, nSegmentLength);

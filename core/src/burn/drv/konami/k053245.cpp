@@ -81,6 +81,9 @@ void K053245Init(INT32 chip, UINT8 *gfx, UINT8 *gfxexp, INT32 mask, void (*callb
 	K053245Reset();
 
 	nBpp[chip] = 4;
+#if defined(BUILD_PS2)
+	KonamiGsTryAuto();
+#endif
 }
 
 void K053245SetBpp(INT32 chip, INT32 bpp)

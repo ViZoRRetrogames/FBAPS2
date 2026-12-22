@@ -2,6 +2,7 @@
 #include "ps2_gslist.h"
 
 INT32 nPS2GsWanted = 0;
+INT32 nKonamiGsAuto = 0;
 INT32 nPS2GsSupported = 0;
 INT32 nPS2GsReady = 0;
 
@@ -25,6 +26,9 @@ INT32 PS2GsInit(INT32 maxquads)
 	nPS2GsMax = maxquads;
 	nPS2GsSupported = 1;
 	BurnDrvGetVisibleSize(&nPS2GsWidth, &nPS2GsHeight);
+	if (BurnDrvGetFlags() & BDF_ORIENTATION_VERTICAL) {	// juegos verticales: la imagen se dibuja tumbada
+		INT32 t = nPS2GsWidth; nPS2GsWidth = nPS2GsHeight; nPS2GsHeight = t;
+	}
 	return 0;
 }
 
@@ -37,6 +41,7 @@ void PS2GsExit()
 	nPS2GsReady = 0;
 	pPS2GsPalette = NULL;
 	pPS2GsSpriteZ = NULL;
+	nKonamiGsAuto = 0;
 }
 
 void PS2GsBegin()
@@ -89,7 +94,7 @@ void PS2GsRefRender(UINT32 *dst, INT32 pitch)
 	for (INT32 i = 0; i < nPS2GsCount; i++) {
 		PS2GsQuad *q = &PS2GsList[i];
 		if (q->bank == PS2GS_BANK_FILL) {
-			UINT32 c = ref_color(pPS2GsPalette[q->code]);
+			UINT32 c = ref_color(PS2GsFillColor(q->code));
 			for (INT32 y = q->y; y < q->y + q->h; y++) {
 				if (y < 0 || y >= H) continue;
 				for (INT32 x = q->x; x < q->x + q->w; x++) if (x >= 0 && x < W) { dst[y * pitch + x] = c; zb[y * W + x] = q->z; }

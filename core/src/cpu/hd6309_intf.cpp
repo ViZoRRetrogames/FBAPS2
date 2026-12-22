@@ -1,4 +1,5 @@
 #include "burnint.h"
+#include "ps2_idle.h"
 #include "hd6309_intf.h"
 
 #define MAX_CPU		8
@@ -332,7 +333,12 @@ UINT8 HD6309ReadByte(UINT16 Address)
 	
 	// check handler
 	if (HD6309CPUContext[nActiveCPU].ReadByte != NULL) {
-		return HD6309CPUContext[nActiveCPU].ReadByte(Address);
+		/* PS2: una lectura de hardware puede depender del tiempo, salvo las que el
+		   chip marca como estables dentro de un trozo (ver ym2151.c) */
+		ps2_hwread_stable = 0;
+		UINT8 r = HD6309CPUContext[nActiveCPU].ReadByte(Address);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 	
 	return 0;
@@ -343,12 +349,13 @@ void HD6309WriteByte(UINT16 Address, UINT8 Data)
 	// check mem map
 	UINT8 * pr = HD6309CPUContext[nActiveCPU].pMemMap[0x100 | (Address >> 8)];
 	if (pr != NULL) {
-		pr[Address & 0xff] = Data;
+		PS2_IDLE_RAMWRITE(&pr[Address & 0xff], Data);
 		return;
 	}
 	
 	// check handler
 	if (HD6309CPUContext[nActiveCPU].WriteByte != NULL) {
+		ps2cpu_wcount++;
 		HD6309CPUContext[nActiveCPU].WriteByte(Address, Data);
 		return;
 	}

@@ -67,6 +67,7 @@ void __fastcall ZetWriteIO(UINT32 a, UINT8 d)
 }
 
 extern unsigned int z80_wcount;
+extern "C" int ps2_hwread_stable;
 UINT8 __fastcall ZetReadProg(UINT32 a)
 {
 	// check mem map
@@ -77,8 +78,12 @@ UINT8 __fastcall ZetReadProg(UINT32 a)
 	
 	// check handler
 	if (ZetCPUContext[nOpenedCPU]->ZetRead != NULL) {
-		z80_wcount++;	// PS2: lectura de hardware, puede cambiar con el tiempo (esperas)
-		return ZetCPUContext[nOpenedCPU]->ZetRead(a);
+		// PS2: una lectura de hardware puede cambiar con el tiempo (esperas), salvo
+		// las que el chip marca como estables dentro de un trozo de ejecucion
+		ps2_hwread_stable = 0;
+		UINT8 r = ZetCPUContext[nOpenedCPU]->ZetRead(a);
+		if (!ps2_hwread_stable) z80_wcount++;
+		return r;
 	}
 	
 	return 0;

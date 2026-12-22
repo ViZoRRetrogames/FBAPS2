@@ -1409,7 +1409,7 @@ static INT32 CadashFrame()
 		nCycleSegment = (nCyclesTotal[1] / nInterleave) * (i+1);
 		nCyclesDone[1] += ZetRun(nCycleSegment - ZetTotalCycles());
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);
@@ -1470,7 +1470,7 @@ static INT32 EtoFrame() // Using for asuka too, but needs msm5205
 		nCyclesDone[1] += ZetRun(nCycleSegment - ZetTotalCycles());
 		if (TaitoNumMSM5205) MSM5205Update();
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);

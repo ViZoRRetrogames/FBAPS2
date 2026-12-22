@@ -61,6 +61,8 @@ static void draw_sprite()
 	int zte = (r_test >> 16) & 1, ztst = (r_test >> 17) & 3, zmsk = (r_zbuf >> 32) & 1;
 	int zbp = r_zbuf & 0x1ff;
 	if (!zte) gssim_errors++;		// ZTE=0 no se debe usar en la consola
+	int zpsm = (r_zbuf >> 24) & 0xf, fpsm_ = (r_frame >> 24) & 0x3f;
+	if ((fpsm_ < 2) != (zpsm < 2)) gssim_errors++;	/* combinacion que el GS real no admite */
 	Surf &zb = surf(zbp * 32, 0x32);
 	u32 vz = (u32)(vxyz[1] >> 32);
 	int ate = r_test & 1, atst = (r_test >> 1) & 7, aref = (r_test >> 4) & 0xff;

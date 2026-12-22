@@ -3540,7 +3540,7 @@ static INT32 HyperpacFrame()
 		nCyclesSegment = ZetRun(nCyclesSegment);
 		nCyclesDone[nCurrentCPU] += nCyclesSegment;
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);
@@ -3608,7 +3608,7 @@ static INT32 PzlbreakFrame()
 		nCyclesSegment = ZetRun(nCyclesSegment);
 		nCyclesDone[nCurrentCPU] += nCyclesSegment;
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);
@@ -3676,7 +3676,7 @@ static INT32 FinalttrFrame()
 		nCyclesSegment = ZetRun(nCyclesSegment);
 		nCyclesDone[nCurrentCPU] += nCyclesSegment;
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);
@@ -3745,7 +3745,7 @@ static INT32 TwinadvFrame()
 		nCyclesDone[nCurrentCPU] += nCyclesSegment;
 		if (i == 2) ZetSetIRQLine(0, CPU_IRQSTATUS_AUTO);
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			MSM6295Render(0, pSoundBuf, nSegmentLength);

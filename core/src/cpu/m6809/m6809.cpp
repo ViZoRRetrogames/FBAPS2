@@ -200,6 +200,27 @@ static m6809_Regs m6809;
 
 /* public globals */
 static int m6809_ICount;
+
+/* PS2: espera activa generica (ver ps2_idle.h) */
+#include "../ps2_idle.h"
+static PS2IdleState ps2idle;
+static void ps2_idle_chk(void)
+{
+	if (PS2IdleQuickMiss(&ps2idle, m6809.pc.d)) return;
+	struct { UINT32 d, x, y, u, s, dp, w, v; UINT8 cc, md, i0, i1, is, pad[3]; } st;
+	memset(&st, 0, sizeof(st));
+	st.d = m6809.d.d; st.x = m6809.x.d; st.y = m6809.y.d; st.u = m6809.u.d; st.s = m6809.s.d; st.dp = m6809.dp.d;
+	st.cc = m6809.cc; st.i0 = m6809.irq_state[0]; st.i1 = m6809.irq_state[1]; st.is = m6809.int_state;
+	unsigned int period = PS2IdleTest(&ps2idle, m6809.pc.d, &st, sizeof(st), (unsigned int)-m6809_ICount);
+	if (period) {
+		/* con una interrupcion pendiente y habilitada no se salta nada */
+		if ((m6809.irq_state[0] && !(m6809.cc & 0x10)) || (m6809.irq_state[1] && !(m6809.cc & 0x40))) return;
+		int skip = PS2IdleSkip(m6809_ICount, period);
+		m6809_ICount -= skip; ps2cpu_idle_cycles += skip;
+	}
+}
+#define PS2_IDLE_CHK(oldpc) if (ps2cpu_idle_on && m6809.pc.d <= (UINT32)(oldpc) && !PS2IdleQuickMiss(&ps2idle, m6809.pc.d)) ps2_idle_chk();
+
 static int m6809_segmentcycles;
 
 /* these are re-defined in m6809.h TO RAM, ROM or functions in cpuintrf.c */
@@ -326,7 +347,9 @@ CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N
 	IMMBYTE(t); 						\
 	if( f ) 							\
 	{									\
+		UINT32 ps2op_ = m6809.pc.d;		\
 		PC += SIGNED(t);				\
+		PS2_IDLE_CHK(ps2op_)			\
 		CHANGE_PC;						\
 	}									\
 }
@@ -337,7 +360,9 @@ CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N
 	if( f ) 							\
 	{									\
 		m6809_ICount -= 1;				\
+		{ UINT32 ps2op_ = m6809.pc.d;		\
 		PC += t.w.l;					\
+		PS2_IDLE_CHK(ps2op_) }			\
 		CHANGE_PC;						\
 	}									\
 }
@@ -536,6 +561,7 @@ void m6809_end_timeslice()
 /* execute instructions on this CPU until icount expires */
 int m6809_execute(int cycles)	/* NS 970908 */
 {
+	PS2IdleEnter(&ps2idle);
 	m6809_running = 1;
 	m6809_segmentcycles = cycles;
 

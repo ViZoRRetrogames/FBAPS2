@@ -1,6 +1,14 @@
 #include "burnint.h"
 #include "m6809_intf.h"
 #include <stddef.h>
+#include "ps2_idle.h"
+unsigned int ps2cpu_wcount = 0;
+int ps2cpu_idle_on = 0;
+unsigned int ps2cpu_idle_cycles = 0;
+unsigned char *ps2idle_logp[PS2IDLE_LOG];
+unsigned char ps2idle_logv[PS2IDLE_LOG];
+int ps2idle_logn = PS2IDLE_LOG + 1;
+void *ps2idle_owner = 0;
 
 #define MAX_CPU		8
 
@@ -348,7 +356,12 @@ UINT8 M6809ReadByte(UINT16 Address)
 	
 	// check handler
 	if (m6809CPUContext[nActiveCPU].ReadByte != NULL) {
-		return m6809CPUContext[nActiveCPU].ReadByte(Address);
+		/* PS2: una lectura de hardware puede depender del tiempo, salvo las que el
+		   chip marca como estables dentro de un trozo (ver ym2151.c) */
+		ps2_hwread_stable = 0;
+		UINT8 r = m6809CPUContext[nActiveCPU].ReadByte(Address);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 	
 	return 0;
@@ -359,12 +372,13 @@ void M6809WriteByte(UINT16 Address, UINT8 Data)
 	// check mem map
 	UINT8 * pr = m6809CPUContext[nActiveCPU].pMemMap[0x100 | (Address >> 8)];
 	if (pr != NULL) {
-		pr[Address & 0xff] = Data;
+		PS2_IDLE_RAMWRITE(&pr[Address & 0xff], Data);
 		return;
 	}
 	
 	// check handler
 	if (m6809CPUContext[nActiveCPU].WriteByte != NULL) {
+		ps2cpu_wcount++;
 		m6809CPUContext[nActiveCPU].WriteByte(Address, Data);
 		return;
 	}

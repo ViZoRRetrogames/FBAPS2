@@ -210,6 +210,27 @@ static PAIR ea; 		/* effective address */
 /* public globals */
 static int hd6309_ICount;
 
+/* PS2: espera activa generica (ver ps2_idle.h) */
+#include "../ps2_idle.h"
+static PS2IdleState ps2idle;
+static void ps2_idle_chk(void)
+{
+	if (PS2IdleQuickMiss(&ps2idle, hd6309.pc.d)) return;
+	struct { UINT32 d, x, y, u, s, dp, w, v; UINT8 cc, md, i0, i1, is, pad[3]; } st;
+	memset(&st, 0, sizeof(st));
+	st.d = hd6309.d.d; st.x = hd6309.x.d; st.y = hd6309.y.d; st.u = hd6309.u.d; st.s = hd6309.s.d; st.dp = hd6309.dp.d;
+	st.cc = hd6309.cc; st.i0 = hd6309.irq_state[0]; st.i1 = hd6309.irq_state[1]; st.is = hd6309.int_state; st.w = hd6309.w.d; st.v = hd6309.v.d; st.md = hd6309.md;
+	unsigned int period = PS2IdleTest(&ps2idle, hd6309.pc.d, &st, sizeof(st), (unsigned int)-hd6309_ICount);
+	if (period) {
+		/* con una interrupcion pendiente y habilitada no se salta nada */
+		if ((hd6309.irq_state[0] && !(hd6309.cc & 0x10)) || (hd6309.irq_state[1] && !(hd6309.cc & 0x40))) return;
+		int skip = PS2IdleSkip(hd6309_ICount, period);
+		hd6309_ICount -= skip; ps2cpu_idle_cycles += skip;
+	}
+}
+#define PS2_IDLE_CHK(oldpc) if (ps2cpu_idle_on && hd6309.pc.d <= (UINT32)(oldpc) && !PS2IdleQuickMiss(&ps2idle, hd6309.pc.d)) ps2_idle_chk();
+
+
 /* these are re-defined in hd6309.h TO RAM, ROM or functions in cpuintrf.c */
 #define RM(mAddr)		HD6309_RDMEM(mAddr)
 #define WM(mAddr,Value) HD6309_WRMEM(mAddr,Value)
@@ -323,7 +344,9 @@ static UINT8 const *index_cycle;
 	IMMBYTE(t); 						\
 	if( f ) 							\
 	{									\
+		UINT32 ps2op_ = hd6309.pc.d;		\
 		PC += SIGNED(t);				\
+		PS2_IDLE_CHK(ps2op_)			\
 		CHANGE_PC;						\
 	}									\
 }
@@ -335,7 +358,9 @@ static UINT8 const *index_cycle;
 	{									\
 		if( !(MD & MD_EM) )				\
 			hd6309_ICount -= 1;			\
+		{ UINT32 ps2op_ = hd6309.pc.d;		\
 		PC += t.w.l;					\
+		PS2_IDLE_CHK(ps2op_) }			\
 		CHANGE_PC;						\
 	}									\
 }
@@ -625,6 +650,7 @@ void hd6309_set_irq_line(int irqline, int state)
 /* execute instructions on this CPU until icount expires */
 int hd6309_execute(int cycles)	/* NS 970908 */
 {
+	PS2IdleEnter(&ps2idle);
 	hd6309_ICount = cycles - hd6309.extra_cycles;
 	hd6309.extra_cycles = 0;
 

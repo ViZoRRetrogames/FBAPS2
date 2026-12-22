@@ -43,6 +43,7 @@ typedef struct {
     u32 *owner;             /* (banco+1) << 24 | codigo, 0 = libre */
     u32 *stamp;             /* ultimo frame en que se uso */
     int hand;
+    u32 *pos;               /* esquina de cada casilla en la textura (x | y << 16), en 1/16 */
 } gs_cache_t;
 static gs_cache_t cache8, cache16;
 static u16 *bank_map[PS2GS_MAX_BANKS];   /* codigo -> casilla de la cache (0xffff = no esta) */
@@ -61,7 +62,7 @@ u32 gsr_vram_setup(GSGLOBAL *g)
 {
     u32 p = (g->CurrentPointer + 8191) & ~8191u;
     rt_vram = p;   p += RT_MAXW * RT_MAXH * 4;          /* imagen del juego, 32 bits */
-    zb_vram = p;   p += RT_MAXW * RT_MAXH * 2;          /* profundidad (prioridades), 16 bits */
+    zb_vram = p;   p += RT_MAXW * RT_MAXH * 4;          /* profundidad, 32 bits: el GS real no admite Z de 16 bits con imagen de 32 */
     clut_vram = p; p += 256 * CLUT_ROWS * 2;            /* paletas CT16, 256 de ancho */
     p = (p + 8191) & ~8191u;
     cache8.vram = p;  p += 1024 * 512 / 2;              /* PSMT4 1024x512: casillas 8x8 */
@@ -85,14 +86,17 @@ static int cache_init(gs_cache_t *c, int tw, int th, int texh_log2)
     c->owner = (u32 *)calloc(c->nslots, 4);
     c->stamp = (u32 *)calloc(c->nslots, 4);
     c->hand = 0;
-    return c->owner && c->stamp;
+    free(c->pos);
+    c->pos = (u32 *)malloc(c->nslots * 4);
+    if (c->pos) for (int i = 0; i < c->nslots; i++) c->pos[i] = (((i % c->cols + 1) * tw) << 4) | (((i / c->cols + 1) * th) << 20);
+    return c->owner && c->stamp && c->pos;
 }
 
 void gsr_game_end(void)
 {
     for (int i = 0; i < PS2GS_MAX_BANKS; i++) { free(bank_map[i]); bank_map[i] = NULL; bank_map_n[i] = 0; }
-    free(cache8.owner); free(cache8.stamp); cache8.owner = NULL; cache8.stamp = NULL;
-    free(cache16.owner); free(cache16.stamp); cache16.owner = NULL; cache16.stamp = NULL;
+    free(cache8.owner); free(cache8.stamp); free(cache8.pos); cache8.pos = NULL; cache8.owner = NULL; cache8.stamp = NULL;
+    free(cache16.owner); free(cache16.stamp); free(cache16.pos); cache16.pos = NULL; cache16.owner = NULL; cache16.stamp = NULL;
     gsr_ready = 0;
     pal_copy_n = -1;
 }
@@ -143,7 +147,7 @@ static void dma_send(void *data, int qwc)
     *D2_MADR = (u32)data & 0x0fffffff;
     *D2_QWC = qwc;
     *D2_CHCR = 0x101;                       /* desde memoria, modo normal, arrancar */
-    while (*D2_CHCR & 0x100) ;
+    while (*D2_CHCR & 0x100) ;              /* hay que esperar: gsKit no vigila los envios hechos por fuera */
 #endif
 }
 
@@ -238,40 +242,43 @@ static void upload_palettes(int *rows_per_var)
     int R = (npal + 15) / 16;
     if (R < 1) R = 1;
     *rows_per_var = R;
-    if (pal_copy_n == npal && pal_copy_bgr == nPS2GsPalBGR &&
-        !memcmp(pal_copy, pPS2GsPalette, npal * 16 * 4)) return;
-    memcpy(pal_copy, pPS2GsPalette, npal * 16 * 4);
+    /* se convierten y suben solo las filas (16 paletas) que han cambiado */
+    int all = pal_copy_n != npal || pal_copy_bgr != nPS2GsPalBGR;
     pal_copy_n = npal; pal_copy_bgr = nPS2GsPalBGR;
-    int qw = 256 * 4 * R * 2 / 16;
-    ad_begin(4);
-    ad(GS_BITBLTBUF, GS_SETREG_BITBLTBUF(0, 0, 0, clut_vram / 256, 256 / 64, GS_PSM_CT16));
-    ad(GS_TRXPOS, GS_SETREG_TRXPOS(0, 0, 0, 0, 0));
-    ad(GS_TRXREG, GS_SETREG_TRXREG(256, 4 * R));
-    ad(GS_TRXDIR, 0);
-    pk_need(qw + 1);
-    pp[0] = GIFTAG(qw, 0, 0, 0, FLG_IMAGE, 0);
-    pp[1] = 0;
-    pp += 2;
-    u16 *d = (u16 *)pp;
-    memset(d, 0, qw * 16);
-    const u32 *pal = pPS2GsPalette;
     int bgr = nPS2GsPalBGR;
-    for (int p = 0; p < npal; p++) {
-        int base = (p >> 4) * 256 + (p & 15) * 16;
-        for (int i = 0; i < 16; i++) {
-            u32 c = pal[p * 16 + i];
-            u32 r, g, b;
-            if (bgr) { r = c & 0xff; g = (c >> 8) & 0xff; b = (c >> 16) & 0xff; }
-            else { r = (c >> 16) & 0xff; g = (c >> 8) & 0xff; b = c & 0xff; }
-            u16 c16 = (u16)((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
-            d[0 * R * 256 + base + i] = (i == 0) ? 0 : (c16 | 0x8000);          /* normal */
-            d[1 * R * 256 + base + i] = c16 | 0x8000;                           /* opaca */
-            d[2 * R * 256 + base + i] = (i == 15) ? 0x8000 : 0;                 /* solo sombra (negro) */
-            d[3 * R * 256 + base + i] = (i == 0 || i == 15) ? 0 : (c16 | 0x8000); /* sin sombra */
+    for (int row = 0; row < R; row++) {
+        int n = (npal - row * 16) * 16; if (n > 256) n = 256;
+        const u32 *pal = pPS2GsPalette + row * 256;
+        if (!all && !memcmp(pal_copy + row * 256, pal, n * 4)) continue;
+        memcpy(pal_copy + row * 256, pal, n * 4);
+        static u16 conv[4][256] __attribute__((aligned(16)));
+        memset(conv, 0, sizeof(conv));
+        for (int i = 0; i < n; i++) {
+            u32 c = pal[i], c16;
+            if (bgr) c16 = ((c >> 3) & 0x1f) | ((c >> 6) & 0x3e0) | ((c >> 9) & 0x7c00);
+            else c16 = ((c >> 19) & 0x1f) | ((c >> 6) & 0x3e0) | ((c << 7) & 0x7c00);
+            c16 |= 0x8000;
+            int k = i & 15;
+            conv[0][i] = k ? c16 : 0;                   /* normal */
+            conv[1][i] = c16;                           /* opaca */
+            conv[2][i] = (k == 15) ? 0x8000 : 0;        /* solo sombra (negro) */
+            conv[3][i] = (k == 0 || k == 15) ? 0 : c16; /* sin sombra */
         }
+        for (int v = 0; v < 4; v++) {
+            ad_begin(4);
+            ad(GS_BITBLTBUF, GS_SETREG_BITBLTBUF(0, 0, 0, clut_vram / 256, 256 / 64, GS_PSM_CT16));
+            ad(GS_TRXPOS, GS_SETREG_TRXPOS(0, 0, 0, v * R + row, 0));
+            ad(GS_TRXREG, GS_SETREG_TRXREG(256, 1));
+            ad(GS_TRXDIR, 0);
+            pk_need(32 + 1);
+            pp[0] = GIFTAG(32, 0, 0, 0, FLG_IMAGE, 0);
+            pp[1] = 0;
+            pp += 2;
+            memcpy(pp, conv[v], 512);
+            pp += 64;
+        }
+        need_texflush = 1;
     }
-    pp += qw * 2;
-    need_texflush = 1;
 }
 
 /* ------------------------------------------------------- frame --------- */
@@ -292,7 +299,7 @@ int gsr_render(void)
     ad(GS_FRAME_2, GS_SETREG_FRAME(rt_vram / 8192, fbw, GS_PSM_CT32, 0));
     ad(GS_SCISSOR_2, GS_SETREG_SCISSOR(0, W - 1, 0, H - 1));
     ad(GS_XYOFFSET_2, GS_SETREG_XYOFFSET(2048 << 4, 2048 << 4));
-    ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_16, 0));   /* el fondo pone z = 0 */
+    ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_32, 0));   /* el fondo pone z = 0 */
     ad(GS_TEST_2, GS_SETREG_TEST(1, 7, 0, 0, 0, 0, 1, 1));       /* alfa != 0, Z siempre */
     ad(GS_ALPHA_2, GS_SETREG_ALPHA(0, 1, 0, 1, 0));              /* (Cs-Cd)*As/128 + Cd */
     ad(GS_TEX1_2, GS_SETREG_TEX1(0, 0, 0, 0, 0, 0, 0));          /* sin filtro */
@@ -312,7 +319,7 @@ int gsr_render(void)
     ad(GS_RGBAQ, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
     ad(GS_XYZ2, GS_SETREG_XYZ2(2048 << 4, 2048 << 4, 0));
     ad(GS_XYZ2, GS_SETREG_XYZ2((2048 + W) << 4, (2048 + H) << 4, 0));
-    ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_16, 1));
+    ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_32, 1));
 
     int R;
     upload_palettes(&R);
@@ -332,12 +339,12 @@ int gsr_render(void)
         if (zmode != cur_zmode) {
             ad_begin(2);
             ad(GS_TEST_2, GS_SETREG_TEST(1, 7, 0, 0, 0, 0, 1, zmode == 2 ? 3 : 1));
-            ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_16, zmode == 1 ? 0 : 1));
+            ad(GS_ZBUF_2, GS_SETREG_ZBUF(zb_vram / 8192, GS_PSMZ_32, zmode == 1 ? 0 : 1));
             cur_zmode = zmode;
         }
         if (bank == PS2GS_BANK_FILL) {
             /* rectangulo de un color (fondo) */
-            u32 c = pPS2GsPalette[q->code], r, g, b;
+            u32 c = PS2GsFillColor(q->code), r, g, b;
             if (nPS2GsPalBGR) { r = c & 0xff; g = (c >> 8) & 0xff; b = (c >> 16) & 0xff; }
             else { r = (c >> 16) & 0xff; g = (c >> 8) & 0xff; b = c & 0xff; }
             ad_begin(6);
@@ -375,12 +382,10 @@ int gsr_render(void)
             gsr_stat_states++;
         }
 
-        int ox = (slot % c->cols + 1) * c->tw, oy = (slot / c->cols + 1) * c->th;
-        u32 U0, U1, V0, V1;
-        if (q->flags & PS2GS_FLIPX) { U0 = (ox + q->u + q->su) * 16 - 1; U1 = (ox + q->u) * 16 - 1; }
-        else { U0 = (ox + q->u) * 16; U1 = (ox + q->u + q->su) * 16; }
-        if (q->flags & PS2GS_FLIPY) { V0 = (oy + q->v + q->sv) * 16 - 1; V1 = (oy + q->v) * 16 - 1; }
-        else { V0 = (oy + q->v) * 16; V1 = (oy + q->v + q->sv) * 16; }
+        u32 pos = c->pos[slot], ox = pos & 0xffff, oy = pos >> 16;      /* en 1/16 de texel */
+        u32 U0 = ox + q->u * 16, U1 = U0 + q->su * 16, V0 = oy + q->v * 16, V1 = V0 + q->sv * 16;
+        if (q->flags & PS2GS_FLIPX) { u32 t = U0; U0 = U1 - 1; U1 = t - 1; }
+        if (q->flags & PS2GS_FLIPY) { u32 t = V0; V0 = V1 - 1; V1 = t - 1; }
         u32 X0 = (2048 + q->x) << 4, Y0 = (2048 + q->y) << 4;
         u32 X1 = (2048 + q->x + q->w) << 4, Y1 = (2048 + q->y + q->h) << 4;
 
@@ -421,3 +426,6 @@ void gsr_target(GSTEXTURE *t)
     t->Vram = rt_vram;
     t->TBW = (nPS2GsWidth + 63) / 64;
 }
+
+/* primera direccion de la zona del GS: libre cuando dibuja el procesador */
+u32 gsr_vram_base(void) { return rt_vram; }

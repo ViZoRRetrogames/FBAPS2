@@ -762,7 +762,7 @@ static INT32 DrvFrame()
 		nCyclesSegment = nNext - nCyclesDone[1];
 		nCyclesDone[1] += ZetRun(nCyclesSegment);
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);

@@ -126,9 +126,46 @@
 extern INT32 nh6280CpuActive;
 
 static int 	h6280_ICount = 0;
+
 //static unsigned int h6280_totalcycles = 0;
 
 static h6280_Regs  h6280;
+
+/* PS2: espera activa generica (ver ../ps2_idle.h) */
+#include "../ps2_idle.h"
+extern INT32 nh6280CpuActive;
+static PS2IdleState ps2idle[2];
+static void ps2_idle_chk(void)
+{
+	PS2IdleState *s = &ps2idle[nh6280CpuActive & 1];
+	if (PS2IdleQuickMiss(s, h6280.pc.d)) return;
+	struct { UINT32 sp, zp; UINT8 a, x, y, p, mmr[8], irq_mask, timer_status, cpc, nmi, irq[3], pend; } st;
+	memset(&st, 0, sizeof(st));
+	st.sp = h6280.sp.d; st.zp = h6280.zp.d; st.a = h6280.a; st.x = h6280.x; st.y = h6280.y; st.p = h6280.p;
+	memcpy(st.mmr, h6280.mmr, 8); st.irq_mask = h6280.irq_mask; st.timer_status = h6280.timer_status;
+	st.cpc = h6280.clocks_per_cycle; st.nmi = h6280.nmi_state; memcpy(st.irq, h6280.irq_state, 3); st.pend = h6280.irq_pending;
+#ifdef BUILD_NATIVE_TEST
+	unsigned char prev[48]; memcpy(prev, s->st, sizeof(st));
+#endif
+	unsigned int period = PS2IdleTest(s, h6280.pc.d, &st, sizeof(st), (unsigned int)-h6280_ICount);
+#ifdef BUILD_NATIVE_TEST
+	{ static char *v = getenv("VERIFY"); static INT32 until = 0x7fffffff; static unsigned int vpc; extern UINT32 nCurrentFrame;
+	  if (v) {
+		if (until != 0x7fffffff && h6280_ICount > until && h6280.pc.d == vpc && !period) { printf("FALLO prediccion pc %04x ic %d hasta %d wc %u/%u logn %d difs:", h6280.pc.w.l, h6280_ICount, until, s->wc, ps2cpu_wcount, ps2idle_logn); for (unsigned i = 0; i < sizeof(st); i++) if (prev[i] != ((unsigned char*)&st)[i]) printf(" [%u] %02x->%02x", i, prev[i], ((unsigned char*)&st)[i]); printf("\n"); }
+		if (h6280_ICount <= until || h6280.pc.d != vpc) until = 0x7fffffff;
+		if (period && !h6280.irq_pending && until == 0x7fffffff) { INT32 sk = PS2IdleSkip(h6280_ICount, period); if (h6280.timer_status) { INT32 t = PS2IdleSkip(h6280.timer_value, period); if (t < sk) sk = t; } if (sk) { until = h6280_ICount - sk; vpc = h6280.pc.d; } }
+		return;
+	  } }
+#endif
+	if (period) {
+		if (h6280.irq_pending) return;
+		INT32 skip = PS2IdleSkip(h6280_ICount, period);
+		/* el temporizador interno sigue contando: no se salta mas alla de su fin */
+		if (h6280.timer_status) { INT32 t = PS2IdleSkip(h6280.timer_value, period); if (t < skip) skip = t; }
+		h6280_ICount -= skip; h6280.timer_value -= skip; ps2cpu_idle_cycles += skip;
+	}
+}
+#define PS2_IDLE_CHK(oldpc) if (ps2cpu_idle_on && h6280.pc.d <= (UINT32)(oldpc) && !PS2IdleQuickMiss(&ps2idle[nh6280CpuActive & 1], h6280.pc.d)) ps2_idle_chk();
 
 void h6280_set_irq_line(INT32 irqline, INT32 state);
 #define set_irq_line h6280_set_irq_line
@@ -234,6 +271,7 @@ int h6280Run(int cycles)
 #endif
 
 	int in;
+	PS2IdleEnter(&ps2idle[nh6280CpuActive & 1]);
 	h6280_ICount = cycles;
 	h6280.h6280_iCycles = cycles;
 

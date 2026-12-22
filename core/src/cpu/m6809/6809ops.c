@@ -145,9 +145,11 @@ M6809_INLINE void tst_di( void )
 /* $0E JMP direct ----- */
 M6809_INLINE void jmp_di( void )
 {
+	UINT32 ps2op_ = m6809.pc.d;
 	DIRECT;
 	PCD = EAD;
 	CHANGE_PC;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $0F CLR direct -0100 */
@@ -191,6 +193,7 @@ M6809_INLINE void sync( void )
 /* $16 LBRA relative ----- */
 M6809_INLINE void lbra( void )
 {
+	UINT32 ps2op_ = m6809.pc.d;
 	IMMWORD(ea);
 	PC += EA;
 	CHANGE_PC;
@@ -200,6 +203,7 @@ M6809_INLINE void lbra( void )
 		if ( m6809_ICount > 0)
 			m6809_ICount = 0;
 #endif
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $17 LBSR relative ----- */
@@ -371,6 +375,7 @@ M6809_INLINE void tfr( void )
 /* $20 BRA relative ----- */
 M6809_INLINE void bra( void )
 {
+	UINT32 ps2op_ = m6809.pc.d;
 	UINT8 t;
 	IMMBYTE(t);
 	PC += SIGNED(t);
@@ -380,6 +385,7 @@ M6809_INLINE void bra( void )
 	if( t == 0xfe )
 		if( m6809_ICount > 0 ) m6809_ICount = 0;
 #endif
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $21 BRN relative ----- */
@@ -1248,9 +1254,11 @@ M6809_INLINE void tst_ex( void )
 /* $7E JMP extended ----- */
 M6809_INLINE void jmp_ex( void )
 {
+	UINT32 ps2op_ = m6809.pc.d;
 	EXTENDED;
 	PCD = EAD;
 	CHANGE_PC;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $7F CLR extended -0100 */

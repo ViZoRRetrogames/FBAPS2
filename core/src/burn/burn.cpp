@@ -45,6 +45,8 @@ INT32 nBurnPitch = 0;					// Pitch between each line
 INT32 nBurnBpp;						// Bytes per pixel (2, 3, or 4)
 
 INT32 nBurnSoundRate = 0;				// sample rate of sound or zero for no sound
+INT32 nPS2SndBatch = 8;
+INT32 nPS2InterleaveMax = 16;
 INT32 nBurnSoundLen = 0;				// length in samples per frame
 INT16* pBurnSoundOut = NULL;		// pointer to output buffer
 

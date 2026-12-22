@@ -213,9 +213,11 @@ HD6309_INLINE void tst_di( void )
 /* $0E JMP direct ----- */
 HD6309_INLINE void jmp_di( void )
 {
+	UINT32 ps2op_ = hd6309.pc.d;
 	DIRECT;
 	PCD = EAD;
 	CHANGE_PC;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $0F CLR direct -0100 */
@@ -270,6 +272,7 @@ HD6309_INLINE void sexw( void )
 /* $16 LBRA relative ----- */
 HD6309_INLINE void lbra( void )
 {
+	UINT32 ps2op_ = hd6309.pc.d;
 	IMMWORD(ea);
 	PC += EA;
 	CHANGE_PC;
@@ -279,6 +282,7 @@ HD6309_INLINE void lbra( void )
 		if ( hd6309_ICount > 0)
 			hd6309_ICount = 0;
 #endif
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $17 LBSR relative ----- */
@@ -479,6 +483,7 @@ HD6309_INLINE void tfr( void )
 /* $20 BRA relative ----- */
 HD6309_INLINE void bra( void )
 {
+	UINT32 ps2op_ = hd6309.pc.d;
 	UINT8 t;
 	IMMBYTE(t);
 	PC += SIGNED(t);
@@ -488,6 +493,7 @@ HD6309_INLINE void bra( void )
 	if( t == 0xfe )
 		if( hd6309_ICount > 0 ) hd6309_ICount = 0;
 #endif
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $21 BRN relative ----- */
@@ -2337,9 +2343,11 @@ HD6309_INLINE void tst_ex( void )
 /* $7E JMP extended ----- */
 HD6309_INLINE void jmp_ex( void )
 {
+	UINT32 ps2op_ = hd6309.pc.d;
 	EXTENDED;
 	PCD = EAD;
 	CHANGE_PC;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $7F CLR extended -0100 */

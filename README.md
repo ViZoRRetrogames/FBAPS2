@@ -5,14 +5,15 @@
 Port de FB Alpha 0.2.97.44 (base libretro/fbalpha) a PlayStation 2 real, pensado para jugar
 a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 
+🎁 **Este proyecto es un regalo de [ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames) a la comunidad de PS2.**  
+🎁 **This project is a gift from [ViZoR RetroGames](https://www.youtube.com/@ViZoRRetrogames) to the PS2 community.**
+
 *Proyecto/idea empezada por ViZoR RetroGames y terminada con ayuda de Claude (Anthropic).*
 *Project/idea started by ViZoR RetroGames and finished with the help of Claude (Anthropic).*
 
-> ⚠️ **Versión BETA (v0.32).** Funciona bien en los juegos probados en consola real
-> (TMNT, Turtles in Time, Final Fight, Prehistoric Isle, Pac-Man…). Los sistemas nuevos
-> de esta versión (Sega, Taito, Data East, Irem, Toaplan, Cave, Psikyo, Atari y varios)
-> compilan y arrancan, pero **todavía no se han probado juego a juego en una PS2**.
-> Los informes con el archivo `fba_log.txt` son bienvenidos.
+> ⚠️ **Versión BETA (v0.40).** No todos los sistemas van igual de rápidos: mira
+> [Rendimiento](#rendimiento) antes de probar. Los informes con el archivo `fba_log.txt` son bienvenidos.
+
 
 ---
 
@@ -36,6 +37,42 @@ a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 | `FBA_ATARI.ELF` | Atari |
 
 No incluye todavía **Neo-Geo ni CPS2**.
+
+### Puntos fuertes
+
+- **Dibuja el chip gráfico de la PS2 (GS).** En los juegos que lo admiten, el GS pinta fondos y sprites en
+  lugar del procesador, que queda libre para emular la placa. Se puede activar o desactivar en Opciones.
+  Hoy lo usan las placas de Konami indicadas en [Rendimiento](#rendimiento).
+- **Salta los tiempos de espera.** Las CPU de una placa pasan mucho rato dando vueltas esperando un aviso. El
+  emulador lo detecta y no emula esa espera (68000, Z80, 6809, 6309, Konami, HuC6280 y microcontrolador 8751).
+  En Golden Axe, saltar las esperas del 8751 bajó la media de 27,7 a 25,0 ms por imagen en consola, sin cambiar
+  el sonido ni la imagen en las pruebas.
+- **60 Hz también en consolas PAL**, incluso en las que ignoran el modo NTSC (se puede desactivar).
+- **Triple imagen:** no se pierden imágenes ya dibujadas mientras se espera a la tele.
+- **Sonido con prioridad:** si un juego va justo se puede optar por dibujar menos imágenes en vez de frenarlo.
+- **CPU y sonido rehechos para la PS2:** 68000 C68K, CPU Konami y YM2151 adaptados al procesador de la consola.
+- **Arreglos por chip, no por juego:** cada mejora beneficia a todas las placas que llevan ese chip.
+- **Más memoria para los juegos:** un ELF por familia y un único bloque de memoria sin fragmentar.
+- **Un solo menú para todo:** abres `FBA.ELF` y él carga el sistema que toca.
+- **Registro detallado** (`fba_log.txt`) con el tiempo de cada parte, para saber qué frena un juego.
+
+### Rendimiento
+
+Medido en una PS2 PAL real a 60 Hz (el límite para ir a 60 es de 16,7 ms por imagen):
+
+| Juego | Media por imagen | Resultado |
+|---|---|---|
+| The Simpsons (Konami) | 9,4 ms | velocidad completa |
+| Asterix (Konami) | 9,8 ms | velocidad completa |
+| Vendetta (Konami) | 13,5 ms | velocidad completa, con bajadas al 93-96 % en escenas cargadas |
+| Golden Axe (Sega) | 25,0 ms | lento (50-90 %), en desarrollo |
+| The Ninja Kids (Taito) | 30,9 ms (v0.39) | lento (36-73 %) |
+
+- **Konami** es el sistema más trabajado: en las placas con los chips K052109/K051960/K053245/K053247
+  dibuja el chip gráfico de la PS2. Las placas Konami con otros chips (Gradius 3, 88 Games, Xexex,
+  Mystic Warriors…) siguen dibujándose con el procesador y van más lentas.
+- **El resto de sistemas** dibuja con el procesador: los juegos sencillos o antiguos pueden ir bien,
+  los más cargados van lentos. La mayoría no se ha probado juego a juego en una consola.
 
 Cada familia es un ELF aparte para dejar el máximo de memoria libre a los juegos (la PS2
 solo tiene 32 MB). No hace falta abrirlos a mano: **arranca siempre `FBA.ELF`**, que muestra
@@ -78,16 +115,18 @@ No se incluye ninguna ROM. Usa solo ROMs que tengas derecho a usar.
 | L2 + CUADRADO | Filtro suave on/off |
 | L2 + CÍRCULO | Girar la imagen |
 | L2 + X | Saltar imágenes on/off |
+| L2 + cruceta | Mover la imagen en la pantalla (se guarda al salir del juego) |
 
 Se pueden usar los dos mandos (jugadores 1 y 2).
 
 ### Opciones
 
-- **Modo de video:** PAL 50 Hz, NTSC 60 Hz o 480p (con confirmación).
+- **Modo de video:** PAL 50 Hz, NTSC 60 Hz o 480p (con confirmación). Si la consola ignora los 60 Hz
+  (pasa en algunas PAL), el programa los fuerza. Si tu tele no los admite, pon `forzar_60hz = 0` en `fba.cfg`.
 - **Sonido:** frecuencia de trabajo del núcleo. 22050 Hz aligera los juegos más pesados.
 - **Saltar imágenes:** solo si el juego va justo; por defecto no hace falta.
 - **Dibujo por el GS:** el chip gráfico de la PS2 dibuja los juegos que lo admiten
-  (de momento los de Konami). El resto dibuja por el procesador.
+  (de momento los de Konami con los chips indicados arriba). El resto dibuja por el procesador.
 - **Saltar esperas CPU:** no emula los ratos en que la CPU del juego solo espera.
 - **Núcleo 68000:** C68K (rápido) o Musashi (para comprobar si un juego falla).
 - **Ritmo de la tele, Posición de imagen, Buscar juegos.**
@@ -97,10 +136,14 @@ La configuración se guarda en `FBA/fba.cfg` (texto legible) y el registro en
 
 ### Problemas conocidos
 
-- Turtles in Time con dibujo por GS: algún error de superposición de capas en ciertas escenas.
+- Con el dibujo por GS puede haber errores de superposición de capas o de un píxel en sprites con zoom.
   Se puede desactivar *Dibujo por el GS* en Opciones.
-- Los sistemas nuevos de esta BETA están sin probar en consola real.
+- Con los 60 Hz forzados la imagen puede salir descolocada: muévela con L2 + cruceta durante el juego.
 - Al elegir un juego de otra familia se carga su ELF: tarda unos segundos más.
+- **Memoria:** la PS2 tiene 32 MB y a cada ELF le quedan entre 16 y 24 MB para el juego. Unos 660 juegos
+  piden más (por ejemplo DoDonPachi, Gunbird, ESP Ra.De., Raiden DX, Gaiapolis o casi todo Taito F3) y no
+  arrancan. Todos los sistemas tienen juegos que sí caben: CPS1 y los clásicos caben enteros. Lista completa
+  en [`MEMORIA.md`](MEMORIA.md).
 
 ### Compilar
 
@@ -117,6 +160,7 @@ make            # nucleo (core/) y todos los ELF (app/out/)
   (audsrv), mandos y carga de ELF por familia.
 - `tools/harness/` — banco de pruebas en PC usado durante el desarrollo (comparación bit a bit,
   simulador del GS).
+- `tools/eesim/` — simulador del procesador de la PS2 usado para medir y buscar los puntos lentos.
 
 ### Licencia y créditos
 
@@ -136,16 +180,50 @@ make            # nucleo (core/) y todos los ELF (app/out/)
 A port of FB Alpha 0.2.97.44 (libretro/fbalpha base) to real PlayStation 2 hardware, aimed at
 playing classic arcade games **at full speed without frameskip**.
 
-> ⚠️ **BETA (v0.32).** Tested on real hardware with TMNT, Turtles in Time, Final Fight,
-> Prehistoric Isle, Pac-Man and others. The systems added in this release (Sega, Taito,
-> Data East, Irem, Toaplan, Cave, Psikyo, Atari and misc.) build and boot but have **not yet
-> been tested game by game on a PS2**. Reports with `fba_log.txt` are welcome.
+> ⚠️ **BETA (v0.40).** Speed varies a lot between systems: see [Performance](#performance) first.
+> Reports with `fba_log.txt` are welcome.
 
 ### Systems
 
 One ELF per system family (see the table above) so each game gets as much of the PS2's 32 MB as
 possible. **Always launch `FBA.ELF`**: it lists every game on your USB drive and loads the right
 ELF automatically. Neo-Geo and CPS2 are not included yet.
+
+### Highlights
+
+- **The PS2 graphics chip (GS) does the drawing.** In supported games the GS paints backgrounds and sprites
+  instead of the CPU, which is left free to emulate the board. It can be switched on or off in Options.
+  Today it is used by the Konami boards listed under [Performance](#performance).
+- **Idle-loop skipping.** Arcade CPUs spend a lot of time spinning while they wait for an event. The emulator
+  detects this and does not emulate the wait (68000, Z80, 6809, 6309, Konami, HuC6280 and the 8751
+  microcontroller). In Golden Axe, skipping the 8751 waits cut the average from 27.7 to 25.0 ms per frame on
+  the console, with identical sound and picture in our tests.
+- **60 Hz on PAL consoles too**, even those that ignore the NTSC mode (can be disabled).
+- **Triple buffering:** finished frames are not lost while waiting for the TV.
+- **Sound first:** if a game is borderline you can choose to draw fewer frames instead of slowing it down.
+- **CPU and sound cores reworked for the PS2:** C68K 68000, Konami CPU and YM2151 tuned for the console's CPU.
+- **Fixes per chip, not per game:** each improvement benefits every board using that chip.
+- **More memory for games:** one ELF per family and a single unfragmented memory block.
+- **One menu for everything:** launch `FBA.ELF` and it loads the right system.
+- **Detailed log** (`fba_log.txt`) with the time spent in each part, to find out what slows a game down.
+
+### Performance
+
+Measured on a real PAL PS2 at 60 Hz (a frame must take less than 16.7 ms to reach 60 fps):
+
+| Game | Average per frame | Result |
+|---|---|---|
+| The Simpsons (Konami) | 9.4 ms | full speed |
+| Asterix (Konami) | 9.8 ms | full speed |
+| Vendetta (Konami) | 13.5 ms | full speed, dropping to 93–96 % in busy scenes |
+| Golden Axe (Sega) | 25.0 ms | slow (50–90 %), work in progress |
+| The Ninja Kids (Taito) | 30.9 ms (v0.39) | slow (36–73 %) |
+
+- **Konami** is the most polished system: on boards using the K052109/K051960/K053245/K053247 chips the
+  PS2 graphics chip does the drawing. Konami boards with other chips (Gradius 3, 88 Games, Xexex, Mystic
+  Warriors…) are still drawn by the CPU and run slower.
+- **All other systems** are drawn by the CPU: simple or older games may run fine, busy ones are slow. Most
+  have not been tested game by game on a console.
 
 ### Install
 
@@ -164,12 +242,22 @@ TRIANGLE rescan.
 
 In game: SELECT coin, START start, SQUARE/X/CIRCLE/TRIANGLE/L1/R1 buttons 1–6.
 SELECT+START (hold 1 s) or L1+L2+R1+R2 returns to the list. L2+TRIANGLE speed display,
-L2+SQUARE smooth filter, L2+CIRCLE rotate, L2+X frameskip. Two pads supported.
+L2+SQUARE smooth filter, L2+CIRCLE rotate, L2+X frameskip, L2+D-pad move the picture. Two pads supported.
+
+### Known limitations
+
+- GS drawing can show layer-overlap or one-pixel errors on zoomed sprites (turn *GS drawing* off in Options).
+- Some PAL consoles ignore the 60 Hz mode, so the program forces it. If the picture is misplaced, move it with
+  L2+D-pad in game; if your TV does not accept it, set `forzar_60hz = 0` in `FBA/fba.cfg`.
+- **Memory:** the PS2 has 32 MB and each ELF leaves 16–24 MB for the game. About 660 games need more
+  (e.g. DoDonPachi, Gunbird, ESP Ra.De., Raiden DX, Gaiapolis, most of Taito F3) and won't start. CPS1 and the
+  classics fit completely. Full list in [`MEMORIA.md`](MEMORIA.md).
 
 ### Building
 
 Requires ps2dev (ps2sdk + gsKit) with `PS2DEV`/`PS2SDK` set and the tools on `PATH`, plus `perl`
 and `python3`. Run `make` at the top level; the ELFs end up in `app/out/`.
+`tools/harness/` is the PC test bench and `tools/eesim/` the PS2 CPU simulator used for profiling.
 
 ### License and credits
 

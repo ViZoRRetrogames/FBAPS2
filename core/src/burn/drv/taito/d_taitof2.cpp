@@ -9694,60 +9694,58 @@ static void RenderSpriteZoom(INT32 Code, INT32 sx, INT32 sy, INT32 Colour, INT32
 		
 		if (ex > sx) {
 			INT32 y;
+
+			/* PS2: la decision de cada pixel solo depende de los 5 bits bajos de la
+			   prioridad que ya hay en pantalla, asi que se calcula una vez por sprite */
+			UINT8 Act[32];
+			INT32 Blend = TaitoF2SpriteBlendMode & 0xc0;
+			for (INT32 i = 0; i < 32; i++) {
+				INT32 TilePri = 0;
+				if (TaitoIC_TC0100SCNInUse || PaletteType == METALBPalette) {
+					if (i & 0x01) TilePri = TaitoF2TilePriority[0];
+					if (i & 0x02) TilePri = TaitoF2TilePriority[1];
+					if (i & 0x04) TilePri = TaitoF2TilePriority[2];
+					if (i & 0x08) TilePri = TaitoF2TilePriority[3];
+					if (i & 0x10) TilePri = TaitoF2TilePriority[4];
+				}
+				if (Blend == 0xc0 && Priority == TilePri - 1) Act[i] = 1;
+				else if (Blend == 0xc0 && Priority == TilePri + 1) Act[i] = 2;
+				else if (Blend == 0x80 && Priority == TilePri - 1) Act[i] = 3;
+				else if (Blend == 0x80 && Priority == TilePri + 1) Act[i] = 4;
+				else Act[i] = (Priority > TilePri) ? 5 : 0;
+			}
+			UINT8 PriOr = (SpritePriWritebackMode) ? 0x00 : 0x80;
 			
 			for (y = sy; y < ey; y++) {
 				UINT8 *Source = SourceBase + ((yIndex >> 16) * TaitoSpriteAWidth);
 				UINT16* pPixel = pTransDraw + (y * nScreenWidth);
+				UINT8 *priRow = TaitoPriorityMap + (y * nScreenWidth);
 				
 				INT32 x, xIndex = xIndexBase;
-				for (x = sx; x < ex; x++) {
-					INT32 c = Source[xIndex >> 16];
-					UINT8 *pri = &TaitoPriorityMap[(y * nScreenWidth) + x];
-					if (c && (*pri & 0x80) == 0) {
-						if (TaitoIC_TC0360PRIInUse) {
-							INT32 Pri = *pri;
-							INT32 TilePri = 0;
-
-							if (TaitoIC_TC0100SCNInUse || PaletteType == METALBPalette) {
-								if (Pri & 0x01) TilePri = TaitoF2TilePriority[0];
-								if (Pri & 0x02) TilePri = TaitoF2TilePriority[1];
-								if (Pri & 0x04) TilePri = TaitoF2TilePriority[2];
-								if (Pri & 0x08) TilePri = TaitoF2TilePriority[3];
-								if (Pri & 0x10) TilePri = TaitoF2TilePriority[4];
-							}
-							
-							if (((TaitoF2SpriteBlendMode & 0xc0) == 0xc0) && (Priority == (TilePri - 1)))
-							{
-								pPixel[x] = ((c | Colour) & 0xfff0) | (pPixel[x] & 0x0f);
-							}
-							else if (((TaitoF2SpriteBlendMode & 0xc0) == 0xc0) && (Priority == (TilePri + 1)))
-							{
-								if (pPixel[x] & 0x0f) {
-									pPixel[x] = (pPixel[x] & 0xfff0) | ((c | Colour) & 0x0f);
-								} else {
-									pPixel[x] = c | Colour;
-								}
-							}
-							else if (((TaitoF2SpriteBlendMode & 0xc0) == 0x80) && (Priority == (TilePri - 1)))
-							{
-								pPixel[x] = pPixel[x] & 0xffef;
-							}
-							else if (((TaitoF2SpriteBlendMode & 0xc0) == 0x80) && (Priority == (TilePri + 1)))
-							{
-								pPixel[x] = ((c | Colour) & 0xffef);
-							}
-							else
-							{
-								if (Priority > TilePri)
-									pPixel[x] = c | Colour;
-							}
-
-							*pri |= ((SpritePriWritebackMode) ? 0x00 : 0x80);
-						} else {
-							pPixel[x] = c | Colour;
-						}
+				if (!TaitoIC_TC0360PRIInUse) {
+					for (x = sx; x < ex; x++, xIndex += dx) {
+						INT32 c = Source[xIndex >> 16];
+						if (c && (priRow[x] & 0x80) == 0) pPixel[x] = c | Colour;
 					}
-					xIndex += dx;
+				} else {
+					for (x = sx; x < ex; x++, xIndex += dx) {
+						INT32 c = Source[xIndex >> 16];
+						if (!c) continue;
+						UINT8 *pri = &priRow[x];
+						if (*pri & 0x80) continue;
+						switch (Act[*pri & 0x1f]) {
+							case 1: pPixel[x] = ((c | Colour) & 0xfff0) | (pPixel[x] & 0x0f); break;
+							case 2:
+								if (pPixel[x] & 0x0f) pPixel[x] = (pPixel[x] & 0xfff0) | ((c | Colour) & 0x0f);
+								else pPixel[x] = c | Colour;
+								break;
+							case 3: pPixel[x] = pPixel[x] & 0xffef; break;
+							case 4: pPixel[x] = ((c | Colour) & 0xffef); break;
+							case 5: pPixel[x] = c | Colour; break;
+							default: break;
+						}
+						*pri |= PriOr;
+					}
 				}
 
 				yIndex += dy;

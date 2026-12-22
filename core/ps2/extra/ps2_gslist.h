@@ -67,6 +67,8 @@ extern INT32 nPS2GsCurZ, nPS2GsCurZFlags;
 // para los chips de sprites con mascara de prioridad: z de cada mascara
 extern INT32 (*pPS2GsSpriteZ)(INT32 pri);
 
+// conexion automatica de los chips de Konami (ver konamiic.cpp)
+extern INT32 nKonamiGsAuto;
 INT32 PS2GsInit(INT32 maxquads);	// lo llama el driver (si nPS2GsWanted)
 void PS2GsExit();
 void PS2GsBegin();					// al empezar a dibujar un frame
@@ -107,6 +109,10 @@ static inline void PS2GsFill(INT32 color, INT32 x, INT32 y, INT32 w, INT32 h)
 	q->code = color; q->pal = 0; q->bank = PS2GS_BANK_FILL; q->flags = PS2GS_ZWRITE;
 	q->u = q->v = q->su = q->sv = 0; q->z = 0;
 }
+
+// color tal cual (no indice de paleta), en el mismo orden que la paleta
+#define PS2GS_RAWCOLOR		0x80000000
+static inline UINT32 PS2GsFillColor(UINT32 code) { return (code & PS2GS_RAWCOLOR) ? (code & 0xffffff) : pPS2GsPalette[code]; }
 
 // pinta la lista por software, igual que lo hara el GS (banco de pruebas)
 void PS2GsRefRender(UINT32 *dst, INT32 pitch);

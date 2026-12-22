@@ -356,19 +356,29 @@ void deco16_draw_layer_by_line(INT32 draw_start, INT32 draw_end, INT32 tmap, UIN
 	INT32 shift	= (wmask & 0x100) ? 6 : 5;
 	INT32 smask	= size - 1;
 
+	INT32 tmask_none = 1;	/* PS2: capa sin ningun color transparente */
+	for (INT32 i = 0; i < (1 << bpp); i++) if (tmask[i]) { tmask_none = 0; break; }
+
+	/* PS2: divisiones por potencias de 2 cambiadas por desplazamientos (el MIPS divide muy lento) */
+	INT32 rows_div = deco16_scroll_rows[tmap], cols_div = deco16_scroll_cols[tmap];
+	INT32 rows_sh = -1, cols_sh = -1, size_sh = (size == 16) ? 4 : 3;
+	for (INT32 k = 0; k < 16; k++) { if (rows_div == (1 << k)) rows_sh = k; if (cols_div == (1 << k)) cols_sh = k; }
+
 	for (INT32 y = draw_start; y < draw_end; y++)
 	{
-		INT32 xoff = deco16_scroll_x[tmap][((y + deco16_yscroll[tmap] + deco16_global_y_offset)&hmask)/deco16_scroll_rows[tmap]] & wmask;
+		INT32 ry = (y + deco16_yscroll[tmap] + deco16_global_y_offset) & hmask;
+		INT32 xoff = deco16_scroll_x[tmap][(rows_sh >= 0) ? (ry >> rows_sh) : (ry / rows_div)] & wmask;
 
 		for (INT32 x = 0; x < nScreenWidth + size; x+=size)
 		{
-			INT32 yoff = deco16_scroll_y[tmap][((x + xoff) & wmask)/deco16_scroll_cols[tmap]] & hmask;
+			INT32 cx = (x + xoff) & wmask;
+			INT32 yoff = deco16_scroll_y[tmap][(cols_sh >= 0) ? (cx >> cols_sh) : (cx / cols_div)] & hmask;
 
 			INT32 yy = (y + yoff) & hmask;
 			INT32 xx = (x + xoff) & wmask;
 
-			INT32 col = xx / size;
-			INT32 row = yy / size;
+			INT32 col = xx >> size_sh;
+			INT32 row = yy >> size_sh;
 
 			INT32 ofst;
 			if (size == 8) {
@@ -415,15 +425,23 @@ void deco16_draw_layer_by_line(INT32 draw_start, INT32 draw_end, INT32 tmap, UIN
 
 				if (flipx) flipx = smask;
 
-				for (INT32 xxx = 0; xxx < size; xxx++) {
-					if ((xxx + sx) < 0 || (xxx + sx) >= nScreenWidth) continue;
-
-					INT32 pxl = src[xxx^flipx];
-
-					if (tmask[pxl]) continue;
-
-					dest[y * nScreenWidth + xxx + sx] = pxl + color;
-					deco16_prio_map[y * 512 + xxx + sx] = priority;
+				/* PS2: recorte calculado una vez por loseta, no en cada pixel */
+				INT32 x0 = (sx < 0) ? -sx : 0;
+				INT32 x1 = (nScreenWidth - sx < size) ? (nScreenWidth - sx) : size;
+				UINT16 *d = dest + y * nScreenWidth + sx;
+				UINT8 *pm = deco16_prio_map + y * 512 + sx;
+				if (tmask_none) {
+					for (INT32 xxx = x0; xxx < x1; xxx++) {
+						d[xxx] = src[xxx ^ flipx] + color;
+						pm[xxx] = priority;
+					}
+				} else {
+					for (INT32 xxx = x0; xxx < x1; xxx++) {
+						INT32 pxl = src[xxx ^ flipx];
+						if (tmask[pxl]) continue;
+						d[xxx] = pxl + color;
+						pm[xxx] = priority;
+					}
 				}
 			}
 		}

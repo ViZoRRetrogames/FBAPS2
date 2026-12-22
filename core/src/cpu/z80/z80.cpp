@@ -584,7 +584,8 @@ int z80_idle_on = 0;
 unsigned int z80_idle_hits = 0;
 unsigned int z80_idle_cycles = 0;
 #define OUT(port,value) do { z80_wcount++; Z80IOWrite(port,value); } while (0)
-static inline UINT8 INc(UINT32 port) { z80_wcount++; return (UINT8)Z80IORead(port); }
+extern "C" int ps2_hwread_stable;
+static inline UINT8 INc(UINT32 port) { ps2_hwread_stable = 0; UINT8 r = (UINT8)Z80IORead(port); if (!ps2_hwread_stable) z80_wcount++; return r; }
 #undef IN
 #define IN(port) INc(port)
 
@@ -650,7 +651,7 @@ Z80_INLINE void WM16( UINT32 addr, Z80_PAIR *r )
  * reading opcodes. In case of system with memory mapped I/O,
  * this function can be used to greatly speed up emulation
  ***************************************************************/
-Z80_INLINE UINT8 ROP(void)
+static inline __attribute__((always_inline)) UINT8 ROP(void)
 {
 	unsigned pc = PCD;
 	PC++;

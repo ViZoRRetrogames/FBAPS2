@@ -1,4 +1,5 @@
 #include "burnint.h"
+#include "ps2_idle.h"
 #include "konami_intf.h"
 
 #define MAX_CPU		1
@@ -16,7 +17,8 @@
 INT32 nKonamiCpuCount = 0;
 static INT32 nKonamiCpuActive = -1;
 
-static UINT8 *mem[3][PAGE_COUNT];
+UINT8 *konami_mem[3][PAGE_COUNT];	// PS2: visible para el nucleo (accesos rapidos en konami.cpp)
+#define mem konami_mem
 
 static UINT8 (*pkonamiRead)(UINT16 address);
 static void (*pkonamiWrite)(UINT16 address, UINT8 data);
@@ -43,11 +45,21 @@ cpu_core_config konamiCPUConfig =
 	0
 };
 
+static UINT8 *konami_last_map_src = NULL;
+static UINT16 konami_last_map_start, konami_last_map_finish;
+static INT32 konami_last_map_type = -1;
+
 void konamiMapMemory(UINT8 *src, UINT16 start, UINT16 finish, INT32 type)
 {
 #if defined FBA_DEBUG
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiMapMemory called without init\n"));
 #endif
+
+	// PS2: los juegos con CPU Konami cambian de banco cientos de veces por imagen
+	// (instruccion SETLINES) casi siempre al mismo; si es exactamente lo mismo que
+	// la ultima vez, el mapa no ha cambiado (solo esta funcion escribe en mem[])
+	if (src == konami_last_map_src && start == konami_last_map_start && finish == konami_last_map_finish && type == konami_last_map_type) return;
+	konami_last_map_src = src; konami_last_map_start = start; konami_last_map_finish = finish; konami_last_map_type = type;
 
 	UINT16 len = (finish-start) >> PAGE_SHIFT;
 
@@ -120,11 +132,12 @@ void konami_write_rom(UINT32 address, UINT8 data)
 void konamiWrite(UINT16 address, UINT8 data)
 {
 	if (mem[WRITE][address >> PAGE_SHIFT] != NULL) {
-		mem[WRITE][address >> PAGE_SHIFT][address & PAGE_MASK] = data;
+		PS2_IDLE_RAMWRITE(&mem[WRITE][address >> PAGE_SHIFT][address & PAGE_MASK], data);
 		return;
 	}
 
 	if (pkonamiWrite != NULL) {
+		ps2cpu_wcount++;
 		pkonamiWrite(address, data);
 		return;
 	}
@@ -139,7 +152,12 @@ UINT8 konamiRead(UINT16 address)
 	}
 
 	if (pkonamiRead != NULL) {
-		return pkonamiRead(address);
+		/* PS2: una lectura de hardware puede depender del tiempo, salvo las que el
+		   chip marca como estables dentro de un trozo (ver ym2151.c) */
+		ps2_hwread_stable = 0;
+		UINT8 r = pkonamiRead(address);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 
 	return 0;
@@ -207,6 +225,7 @@ void konamiInit(INT32 /*nCpu*/) // only 1 cpu (No examples exist of multi-cpu ko
 			mem[i][j] = NULL;
 		}
 	}
+	konami_last_map_type = -1;		// mapa vacio: el proximo konamiMapMemory se hace siempre
 
 	CpuCheatRegister(0, &konamiCPUConfig);
 }

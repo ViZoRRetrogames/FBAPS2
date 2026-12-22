@@ -98,6 +98,9 @@ void K052109UpdateScroll()
 {
 	update_scroll_one(1, K052109ScrollCtrl >> 0, 0x0000);
 	update_scroll_one(2, K052109ScrollCtrl >> 3, 0x2000);
+#if defined(BUILD_PS2)
+	KonamiGsFrame();
+#endif
 }
 
 void K052109AdjustScroll(INT32 x, INT32 y)
@@ -255,6 +258,10 @@ void K052109RenderLayer(INT32 nLayer, INT32 Flags, INT32 Priority)
 {
 	nLayer &= 0x03;
 
+#if defined(BUILD_PS2)
+	if (nKonamiGsAuto && PS2GsListing()) KonamiGsLayer((Flags & 0x100) ? (Flags & 0xff) : Priority);
+#endif
+
 	// Row and line scroll.
 	if (K052109EnableLine[nLayer]) {
 		K052109RenderLayerLineScroll(nLayer, Flags, Priority);
@@ -294,7 +301,16 @@ void K052109RenderLayer(INT32 nLayer, INT32 Flags, INT32 Priority)
 		ncols++;
 	}
 
+	// Los tres bytes de cada casilla estan a 0x2000 unos de otros: caen en el mismo
+	// sitio de la cache de datos (8 KB, 2 vias) y se expulsaban entre si en cada
+	// lectura. Se copia la fila entera (3 lineas de cache) y se lee de la copia.
+	UINT8 rCol[64] __attribute__((aligned(64))), rLo[64], rHi[64];
+
 	for (my = 0; my < 32; my++) {
+		{
+			const UINT8 *r = K052109Ram + ram_offset + (my << 6);
+			memcpy(rCol, r, 64); memcpy(rLo, r + 0x2000, 64); memcpy(rHi, r + 0x4000, 64);
+		}
 		for (INT32 c = 0; c < ncols; c++) {
 			mx = col_mx[c];
 			x = col_x[c];
@@ -304,8 +320,8 @@ void K052109RenderLayer(INT32 nLayer, INT32 Flags, INT32 Priority)
 
 			TileIndex = (my << 6) | mx;
 
-			Colour = K052109Ram[TileIndex + ram_offset];
-			Code = K052109Ram[TileIndex + 0x2000 + ram_offset] + (K052109Ram[TileIndex + 0x4000 + ram_offset] << 8);
+			Colour = rCol[mx];
+			Code = rLo[mx] + (rHi[mx] << 8);
 
 			Bank = K052109CharRomBank[(Colour & 0x0c) >> 2];
 			if (has_extra_video_ram) Bank = (Colour & 0x0c) >> 2;	// kludge for X-Men
@@ -612,6 +628,9 @@ void K052109Init(UINT8 *pRomSrc, UINT8 *pRomSrcExp, UINT32 RomMask)
 	KonamiAllocateBitmaps();
 
 	has_extra_video_ram = 0;
+#if defined(BUILD_PS2)
+	KonamiGsTryAuto();
+#endif
 }
 
 void K052109Exit()

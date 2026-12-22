@@ -5,6 +5,9 @@
 #include "m68000_intf.h"
 #include "z80_intf.h"
 #include "burn_ym2151.h"
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+#endif
 #include "konamiic.h"
 #include "k053260.h"
 #include "eeprom.h"
@@ -525,6 +528,10 @@ static INT32 DrvInit()
 	K053260SetRoute(0, BURN_SND_K053260_ROUTE_1, 0.75, BURN_SND_ROUTE_LEFT);
 	K053260SetRoute(0, BURN_SND_K053260_ROUTE_2, 0.75, BURN_SND_ROUTE_RIGHT);
 
+#if defined(BUILD_PS2)
+	if (nPS2GsWanted) PS2GsInit(8192);
+#endif
+
 	DrvDoReset();
 
 	return 0;
@@ -567,6 +574,16 @@ static void DrvPaletteRecalc()
 	}
 }
 
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+void K056832PS2GsBank();
+void K053245PS2GsBank(INT32 chip);
+static INT32 AsterixSpriteZ(INT32 pri)
+{
+	switch (pri) { case 0xfe: return 1; case 0xfc: return 3; case 0xf0: return 5; default: return 7; }
+}
+#endif
+
 static INT32 DrvDraw()
 {
 	DrvPaletteRecalc();
@@ -585,6 +602,10 @@ static INT32 DrvDraw()
 
 	sprite_colorbase   = K053251GetPaletteIndex(1);
 
+#if defined(BUILD_PS2)
+	const INT32 gs = nPS2GsSupported && nPS2GsWanted;
+	if (!gs)
+#endif
 	KonamiClearBitmaps(DrvPalette[0]);
 
 	if (K056832ReadRegister(0) & 0x10)
@@ -610,6 +631,26 @@ static INT32 DrvDraw()
 	layerpri[2] = K053251GetPriority(4);
 
 	konami_sortlayers3(layer, layerpri);
+
+#if defined(BUILD_PS2)
+	if (gs) {	// lista para el GS: mismo esquema de profundidad que BlswhstlDraw (d_tmnt.cpp)
+		PS2GsBegin();
+		K056832PS2GsBank();
+		K053245PS2GsBank(0);
+		PS2GsSetPalette(DrvPalette, 0x800 / 16, 0);
+		nPS2GsShadowAlpha = 50;
+		pPS2GsSpriteZ = AsterixSpriteZ;
+		PS2GsFill(0, 0, 0, nScreenWidth, nScreenHeight);
+		for (INT32 k = 0; k < 3; k++) {
+			nPS2GsCurZFlags = PS2GS_ZWRITE; nPS2GsCurZ = 2 + 2 * k;
+			if (nBurnLayer & (1 << k)) K056832Draw(layer[k], K056832_DRAW_FLAG_MIRROR, 1 << k);
+		}
+		if (nSpriteEnable & 1) K053245SpritesRender(0);
+		nPS2GsCurZFlags = PS2GS_ZWRITE; nPS2GsCurZ = 8;
+		if (nBurnLayer & 8) K056832Draw(2, K056832_DRAW_FLAG_MIRROR, 0);
+		return 0;
+	}
+#endif
 
 	if (nBurnLayer & 1) K056832Draw(layer[0], K056832_DRAW_FLAG_MIRROR, 1);
 	if (nBurnLayer & 2) K056832Draw(layer[1], K056832_DRAW_FLAG_MIRROR, 2);
@@ -639,7 +680,7 @@ static INT32 DrvFrame()
 		}
 	}
 
-	INT32 nInterleave = nBurnSoundLen;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nBurnSoundLen);
 	INT32 nSoundBufferPos = 0;
 	INT32 nCyclesTotal[2] = { 12000000 / 60, 8000000 / 60 };
 	nCyclesDone[0] = nCyclesDone[1] = 0;
@@ -660,7 +701,7 @@ static INT32 DrvFrame()
 		nCyclesSegment = ZetRun(nCyclesSegment);
 		nCyclesDone[1] += nCyclesSegment;
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			BurnYM2151Render(pSoundBuf, nSegmentLength);

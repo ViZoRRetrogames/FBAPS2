@@ -528,7 +528,7 @@ static INT32 DrvFrame()
 		nSegment = (nCyclesTotal[1] * i) / nInterleave;
 		nCyclesDone[1] += ZetRun(nSegment - nCyclesDone[1]);
 
-		if (pBurnSoundOut) {
+		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			TimepltSndUpdate(pSoundBuf, nSegmentLength);

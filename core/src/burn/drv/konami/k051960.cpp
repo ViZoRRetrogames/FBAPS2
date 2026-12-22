@@ -50,6 +50,10 @@ void K051960SpritesRender(INT32 min_priority, INT32 max_priority)
 
 	for (Offset = 0; Offset < 0x400; Offset += 8) {
 		if (K051960Ram[Offset] & 0x80) {
+#if defined(BUILD_PS2)
+			if (nKonamiGsAuto && PS2GsListing()) SortedList[K051960Ram[Offset] & 0x7f] = Offset;	/* el GS pinta de atras adelante */
+			else
+#endif
 			if (max_priority == -1) /* draw front to back when using priority buffer */
 				SortedList[(K051960Ram[Offset] & 0x7f) ^ 0x7f] = Offset;
 			else
@@ -81,6 +85,13 @@ void K051960SpritesRender(INT32 min_priority, INT32 max_priority)
 		if (Pri == 1 && (nSpriteEnable & 2) == 0) continue;
 		if (Pri == 2 && (nSpriteEnable & 4) == 0) continue;
 		if (Pri == 3 && (nSpriteEnable & 8) == 0) continue;
+
+#if defined(BUILD_PS2)
+		if (nKonamiGsAuto && PS2GsListing()) {
+			nPS2GsCurZFlags = (max_priority == -1) ? PS2GS_ZTEST : 0;
+			nPS2GsCurZ = (max_priority == -1) ? pPS2GsSpriteZ(Pri) : 0;
+		}
+#endif
 
 		Size = (K051960Ram[Offset + 1] & 0xe0) >> 5;
 		w = Width[Size];
@@ -293,6 +304,9 @@ void K051960Init(UINT8* pRomSrc, UINT8* pRomSrcExp, UINT32 RomMask)
 	KonamiAllocateBitmaps();
 
 	nBpp = 4;
+#if defined(BUILD_PS2)
+	KonamiGsTryAuto();
+#endif
 }
 
 void K051960SetBpp(INT32 bpp)

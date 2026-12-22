@@ -37,6 +37,24 @@ static INT32 TC0100SCNNum = 0;
 #define PLOTPIXEL(x, po) if (pTileData[x]) {pPixel[x] = nPalette | pTileData[x] | po;}
 #define PLOTPIXEL_FLIPX(x, a, po) if (pTileData[a]) {pPixel[x] = nPalette | pTileData[a] | po;}
 
+
+/* PS2: cache por loseta de los mapas de fondo y primer plano. Al cambiar algo en la
+   VRAM solo se vuelven a pintar las losetas que han cambiado (antes se repintaba
+   el mapa entero de 4096 losetas). Si cambia algun parametro global, se repinta todo. */
+struct TCLayerCache { UINT32 key[128 * 64]; INT32 valid; UINT8 *src; INT32 bank, flip, flipx, depth, poff, cols, mask; };
+static TCLayerCache TCCache[TC0100SCN_MAX_CHIPS][2];
+static INT32 TCCacheBegin(INT32 Chip, INT32 Layer, UINT8 *pSrc, INT32 Columns)
+{
+	TCLayerCache *c = &TCCache[Chip][Layer];
+	INT32 full = !c->valid || c->src != pSrc || c->bank != TC0100SCNGfxBank[Chip] || c->flip != TC0100SCNFlip[Chip]
+		|| c->flipx != TC0100SCNFlipScreenX[Chip] || c->depth != TC0100SCNColourDepth[Chip]
+		|| c->poff != TC0100SCNPaletteOffset[Chip] || c->cols != Columns || c->mask != TC0100SCNGfxMask[Chip];
+	c->valid = 1; c->src = pSrc; c->bank = TC0100SCNGfxBank[Chip]; c->flip = TC0100SCNFlip[Chip];
+	c->flipx = TC0100SCNFlipScreenX[Chip]; c->depth = TC0100SCNColourDepth[Chip];
+	c->poff = TC0100SCNPaletteOffset[Chip]; c->cols = Columns; c->mask = TC0100SCNGfxMask[Chip];
+	return full;
+}
+
 static void RenderTile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, INT32 nTilemapWidth, UINT8 *pTile)
 {
 	UINT32 nPalette = nTilePalette << nColourDepth;
@@ -191,10 +209,16 @@ void TC0100SCNRenderBgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priorit
 
 	// Render the tilemap to a buffer
 	if (TC0100SCNBgLayerUpdate[Chip]) {
-		memset(pTC0100SCNBgTempDraw[Chip], 0, Columns * 8 * 512 * sizeof(UINT16));
+		INT32 TCFull = TCCacheBegin(Chip, 0, pSrc, Columns);
+		UINT32 *TCKey = TCCache[Chip][0].key;
 		for (my = 0; my < 64; my++) {
 			for (mx = 0; mx < Columns; mx++) {
 				Offset = 2 * TileIndex;
+				{
+					UINT32 k = ((UINT32)VideoRam[Offset] << 16) | VideoRam[Offset + 1];
+					if (!TCFull && TCKey[TileIndex] == k) { TileIndex++; continue; }
+					TCKey[TileIndex] = k;
+				}
 				Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset]);
 				Code = (BURN_ENDIAN_SWAP_INT16(VideoRam[Offset + 1]) & TC0100SCNGfxMask[Chip]) + (TC0100SCNGfxBank[Chip] << 15);
 				Colour = Attr & 0xff;
@@ -249,18 +273,27 @@ void TC0100SCNRenderBgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priorit
 		if(TC0100SCNFlip[Chip]) xSrc = (256 - 58 - xSrc) & WidthMask;
 		if (TC0100SCNFlipScreenX[Chip]) xSrc = (256 - 64 - xSrc) & WidthMask;
 		
-		for (x = TC0100SCNClipStartX[Chip]; x < TC0100SCNClipStartX[Chip] + TC0100SCNClipWidth[Chip]; x++) {
-			p = pTC0100SCNBgTempDraw[Chip][((ySrc & HeightMask) * Columns * 8) + xSrc];
-
-			if (p != 0 || Opaque) {
-				pTransDraw[(y * nScreenWidth) + x] = p;
-
-				if (TC0100SCNPriorityMap[Chip]) {
-					TC0100SCNPriorityMap[Chip][(y * nScreenWidth) + x] = Priority;
+		{
+			/* PS2: la fila se copia en como mucho dos trozos seguidos */
+			UINT16 *src = pTC0100SCNBgTempDraw[Chip] + ((ySrc & HeightMask) * Columns * 8);
+			UINT16 *dst = pTransDraw + (y * nScreenWidth);
+			UINT8 *pri = TC0100SCNPriorityMap[Chip] ? TC0100SCNPriorityMap[Chip] + (y * nScreenWidth) : NULL;
+			x = TC0100SCNClipStartX[Chip];
+			INT32 left = TC0100SCNClipWidth[Chip];
+			while (left > 0) {
+				INT32 n = WidthMask + 1 - xSrc; if (n > left) n = left;
+				const UINT16 *s0 = src + xSrc;
+				if (Opaque) {
+					memcpy(dst + x, s0, n * 2);
+					if (pri) memset(pri + x, Priority, n);
+				} else {
+					for (INT32 i = 0; i < n; i++) {
+						UINT16 v = s0[i];
+						if (v) { dst[x + i] = v; if (pri) pri[x + i] = Priority; }
+					}
 				}
+				x += n; left -= n; xSrc = (xSrc + n) & WidthMask;
 			}
-			xSrc = (xSrc + 1);
-			xSrc &= WidthMask;
 		}
 		ySrc = (ySrc + 1);
 		ySrc &= HeightMask;
@@ -288,10 +321,16 @@ void TC0100SCNRenderFgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priorit
 
 	// Render the tilemap to a buffer
 	if (TC0100SCNFgLayerUpdate[Chip]) {
-		memset(pTC0100SCNFgTempDraw[Chip], 0, Columns * 8 * 512 * sizeof(UINT16));
+		INT32 TCFull = TCCacheBegin(Chip, 1, pSrc, Columns);
+		UINT32 *TCKey = TCCache[Chip][1].key;
 		for (my = 0; my < 64; my++) {
 			for (mx = 0; mx < Columns; mx++) {
 				Offset = 2 * TileIndex;
+				{
+					UINT32 k = ((UINT32)VideoRam[Offset] << 16) | VideoRam[Offset + 1];
+					if (!TCFull && TCKey[TileIndex] == k) { TileIndex++; continue; }
+					TCKey[TileIndex] = k;
+				}
 				Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset]);
 				Code = (BURN_ENDIAN_SWAP_INT16(VideoRam[Offset + 1]) & TC0100SCNGfxMask[Chip]) + (TC0100SCNGfxBank[Chip] << 15);
 				Colour = Attr & 0xff;
@@ -346,19 +385,24 @@ void TC0100SCNRenderFgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priorit
 		if (TC0100SCNFlip[Chip]) xSrc = (256 - 58 - xSrc) & WidthMask;
 		if (TC0100SCNFlipScreenX[Chip]) xSrc = (256 - 64 - xSrc) & WidthMask;
 		
-		for (x = TC0100SCNClipStartX[Chip]; x < TC0100SCNClipStartX[Chip] + TC0100SCNClipWidth[Chip]; x++) {
-			ColumnOffset = BURN_ENDIAN_SWAP_INT16(ColumnRam[(xSrc & 0x3ff) / 8]);
-			p = pTC0100SCNFgTempDraw[Chip][(((ySrc - ColumnOffset) & HeightMask) * Columns * 8) + xSrc];
-
-			if ((p & 0x0f) != 0 || Opaque) {
-				pTransDraw[(y * nScreenWidth) + x] = p;
-
-				if (TC0100SCNPriorityMap[Chip]) {
-					TC0100SCNPriorityMap[Chip][(y * nScreenWidth) + x] = Priority;
+		{
+			/* PS2: por trozos de 8 pixeles (cada columna tiene su propio desplazamiento) */
+			UINT16 *dst = pTransDraw + (y * nScreenWidth);
+			UINT8 *pri = TC0100SCNPriorityMap[Chip] ? TC0100SCNPriorityMap[Chip] + (y * nScreenWidth) : NULL;
+			x = TC0100SCNClipStartX[Chip];
+			INT32 left = TC0100SCNClipWidth[Chip];
+			while (left > 0) {
+				INT32 n = 8 - (xSrc & 7);
+				if (n > WidthMask + 1 - xSrc) n = WidthMask + 1 - xSrc;
+				if (n > left) n = left;
+				ColumnOffset = BURN_ENDIAN_SWAP_INT16(ColumnRam[(xSrc & 0x3ff) / 8]);
+				const UINT16 *s0 = pTC0100SCNFgTempDraw[Chip] + (((ySrc - ColumnOffset) & HeightMask) * Columns * 8) + xSrc;
+				for (INT32 i = 0; i < n; i++) {
+					UINT16 v = s0[i];
+					if ((v & 0x0f) != 0 || Opaque) { dst[x + i] = v; if (pri) pri[x + i] = Priority; }
 				}
+				x += n; left -= n; xSrc = (xSrc + n) & WidthMask;
 			}
-			xSrc = (xSrc + 1);
-			xSrc &= WidthMask;
 		}
 		ySrc = (ySrc + 1);
 		ySrc &= HeightMask;
@@ -391,6 +435,14 @@ void TC0100SCNRenderCharLayer(INT32 Chip, INT32 Priority)
 	}
 	
 	// we could use TC0100SCNCharLayerUpdate to render to a temp buffer, but since there is no row/col scroll here, it would probably be slower
+	/* PS2: caracteres vacios (todo 0), para no recorrerlos */
+	UINT8 CharBlank[256];
+	for (INT32 c = 0; c < 256; c++) {
+		const UINT8 *t = TC0100SCNChars[Chip] + c * 64;
+		UINT64 o = 0;
+		for (INT32 k = 0; k < 8; k++) { UINT64 w; memcpy(&w, t + k * 8, 8); o |= w; }
+		CharBlank[c] = (o == 0);
+	}
 	for (my = 0; my < Rows; my++) {
 		for (mx = 0; mx < Columns; mx++) {
 			Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex]);
@@ -449,6 +501,12 @@ void TC0100SCNRenderCharLayer(INT32 Chip, INT32 Priority)
 			INT32 px, py;
 			
 			UINT32 nPalette = Colour << 2;
+
+			/* PS2: losetas vacias o que no tocan la zona visible no dibujan nada */
+			if (CharBlank[Code] || y + 8 <= 0 || y >= TC0100SCNClipHeight[Chip] || x + 8 <= 0 || x >= TC0100SCNClipWidth[Chip]) {
+				TileIndex++;
+				continue;
+			}
 			
 			for (py = 0; py < 8; py++) {
 				for (px = 0; px < 8; px++) {
@@ -499,6 +557,7 @@ void TC0100SCNReset()
 		TC0100SCNBgLayerUpdate[i] = 1;
 		TC0100SCNFgLayerUpdate[i] = 1;
 		TC0100SCNCharLayerUpdate[i] = 1;
+		TCCache[i][0].valid = TCCache[i][1].valid = 0;
 		TC0100SCNCharRamUpdate[i] = 1;
 	}
 }
@@ -513,6 +572,7 @@ void TC0100SCNInit(INT32 Chip, INT32 nNumTiles, INT32 xOffset, INT32 yOffset, IN
 	
 	pTC0100SCNBgTempDraw[Chip] = (UINT16*)BurnMalloc(1024 * 512 * sizeof(UINT16));
 	memset(pTC0100SCNBgTempDraw[Chip], 0, 1024 * 512 * sizeof(UINT16));
+	TCCache[Chip][0].valid = TCCache[Chip][1].valid = 0;
 	
 	pTC0100SCNFgTempDraw[Chip] = (UINT16*)BurnMalloc(1024 * 512 * sizeof(UINT16));
 	memset(pTC0100SCNFgTempDraw[Chip], 0, 1024 * 512 * sizeof(UINT16));
@@ -639,6 +699,7 @@ void TC0100SCNScan(INT32 nAction)
 				TC0100SCNBgLayerUpdate[i] = 1;
 				TC0100SCNFgLayerUpdate[i] = 1;
 				TC0100SCNCharLayerUpdate[i] = 1;
+				TCCache[i][0].valid = TCCache[i][1].valid = 0;
 				TC0100SCNCharRamUpdate[i] = 1;
 			}
 		}

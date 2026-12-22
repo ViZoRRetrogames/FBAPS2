@@ -50,8 +50,8 @@ extern "C" const int app_family;        /* familia de este ELF (fam_*.c) */
 static char app_dir[256] = "mass:/FBA/";
 static const char *autostart_game = NULL;
 
-#define APP_VERSION "v0.32 beta (FBA 0.2.97.44)"
-#define APP_VER_SHORT "v0.32b"
+#define APP_VERSION "v0.40 BETA (FBA 0.2.97.44)"
+#define APP_VER_SHORT "v0.40"
 #define ROM_DIR "mass:/FBA/roms"
 
 /* ================================================================ IRX === */
@@ -198,9 +198,37 @@ static void measure_hz(void);
 
 static int cfg_offx = 0, cfg_offy = 0;   /* ajuste de posicion de la imagen */
 
+/* Con los 60 Hz forzados la tele coloca la imagen en otro sitio que a 50 Hz:
+   ese modo lleva su propia posicion. */
+#define OFF_NONE -999
+static int cfg_offx60 = OFF_NONE, cfg_offy60 = OFF_NONE;
+static int g_forced60 = 0;
+static volatile int disp_dby = 0;        /* lineas de arriba de la imagen que no se muestran */
+static int *cur_offx(void) { return g_forced60 ? &cfg_offx60 : &cfg_offx; }
+static int *cur_offy(void) { return g_forced60 ? &cfg_offy60 : &cfg_offy; }
+
 static void video_apply_offset(void)
 {
-    gsKit_set_display_offset(gsGlobal, cfg_offx * 8, cfg_offy * 2);
+    if (g_forced60) {
+        if (cfg_offx60 == OFF_NONE) cfg_offx60 = cfg_offx;
+        if (cfg_offy60 == OFF_NONE) cfg_offy60 = cfg_offy - 20;   /* medido en una consola PAL por RGB */
+    }
+    int ox = *cur_offx() * 8, oy = *cur_offy() * 2, crop = 0;
+    if (gsGlobal->StartX + ox < 0) ox = -gsGlobal->StartX;
+    if (gsGlobal->StartY + oy < 0) {
+        /* no se puede empezar antes de la linea 0: lo que falta se quita del
+           borde negro de arriba de la imagen */
+        crop = -(gsGlobal->StartY + oy) & ~1;
+        if (crop > 48) crop = 48;
+        oy = -gsGlobal->StartY;
+    }
+    gsKit_set_display_offset(gsGlobal, ox, oy);
+    disp_dby = crop;
+    if (crop) {
+        int dx = gsGlobal->StartX + gsGlobal->StartXOffset, dy = gsGlobal->StartY + gsGlobal->StartYOffset;
+        GS_SET_DISPLAY1(dx, dy, gsGlobal->MagH, gsGlobal->MagV, gsGlobal->DW - 1, gsGlobal->DH - 1 - crop);
+        GS_SET_DISPLAY2(dx, dy, gsGlobal->MagH, gsGlobal->MagV, gsGlobal->DW - 1, gsGlobal->DH - 1 - crop);
+    }
 }
 
 /* Cambio de modo reiniciando gsKit desde cero (cambiar los campos en caliente
@@ -228,19 +256,35 @@ static void video_set_mode(int m)
     gsr_vram_setup(gsGlobal);         /* imagen del juego, paletas y graficos para el GS */
     gsKit_TexManager_init(gsGlobal);
     gsKit_mode_switch(gsGlobal, GS_ONESHOT);
+    g_forced60 = 0;
     video_apply_offset();
     measure_hz_pending = 1;
 }
 
+/* contadores del propio EE: fallos de cache de codigo (0) y de datos (1).
+   Se ponen a cero cada segundo para que nunca lleguen al bit 31 (excepcion). */
+static inline void hwperf_start(void)
+{
+    u32 off = 0, z = 0, on = 0x80000000u | (6u << 15) | (0xFu << 11) | (6u << 5) | (0xFu << 1);
+    __asm__ __volatile__("mtps %0, 0\n sync.p\n mtpc %1, 0\n mtpc %1, 1\n sync.p\n mtps %2, 0\n sync.p\n" :: "r"(off), "r"(z), "r"(on));
+}
+static inline void hwperf_stop(u32 *i, u32 *d)
+{
+    u32 off = 0, a, b;
+    __asm__ __volatile__("mtps %2, 0\n sync.p\n mfpc %0, 0\n mfpc %1, 1\n sync.p\n" : "=&r"(a), "=&r"(b) : "r"(off));
+    *i = a & 0x7fffffff; *d = b & 0x7fffffff;
+}
 static int cfg_rate_idx = 1;
 static int cfg_autoskip = 1;
 extern "C++" INT32 bSekC68KEnabled;
 /* esperas activas (ver c68k.c y z80.cpp) */
 extern "C" int c68k_idle_on; extern "C" unsigned int c68k_idle_cycles;
 extern "C++" int z80_idle_on; extern "C++" unsigned int z80_idle_cycles;
+extern "C++" int ps2cpu_idle_on; extern "C++" unsigned int ps2cpu_idle_cycles;   /* 6809, HD6309, Konami, HuC6280 */
 static int cfg_idle = 1;
 static int cfg_gs = 1;          /* el GS dibuja los juegos que lo soportan */
 extern "C" void C68KPreInitPS2(void);
+static int cfg_60 = 1;       /* 60 Hz escribiendo en el GS si la consola ignora el modo NTSC */
 static int cfg_tvsync = 0;   /* 1: un frame de juego por refresco (en PAL el juego va al 83%) */
 static const int core_rates_cfg[] = {22050, 32000, 44100, 48000};
 
@@ -252,13 +296,20 @@ static void video_save_mode(void)
     fprintf(f, "# Configuracion de FBA-PS2 (se puede editar a mano)\n");
     fprintf(f, "# modo_video: 0 = PAL 50Hz, 1 = NTSC 60Hz, 2 = 480p 60Hz\n");
     fprintf(f, "modo_video = %d\n", cur_vmode);
+    fprintf(f, "# forzar_60hz: 1 = si la consola ignora el modo NTSC, poner 60 Hz a la fuerza (0 si la tele no lo admite)\n");
+    fprintf(f, "forzar_60hz = %d\n", cfg_60);
     fprintf(f, "# sonido_hz: 22050, 32000, 44100 o 48000 (mas alto = mejor sonido pero mas lento)\n");
     fprintf(f, "sonido_hz = %d\n", core_rates_cfg[cfg_rate_idx]);
     fprintf(f, "# saltar_imagenes: 1 = si va justo se dibujan menos imagenes (el juego va a su velocidad)\n");
     fprintf(f, "saltar_imagenes = %d\n", cfg_autoskip);
-    fprintf(f, "# posicion de la imagen en la tele (L2 + cruceta en el menu)\n");
+    fprintf(f, "# posicion de la imagen en la tele (L2 + cruceta durante el juego)\n");
     fprintf(f, "desplazamiento_x = %d\n", cfg_offx);
     fprintf(f, "desplazamiento_y = %d\n", cfg_offy);
+    if (cfg_offy60 != OFF_NONE) {
+        fprintf(f, "# posicion de la imagen con los 60 Hz forzados\n");
+        fprintf(f, "desplazamiento60_x = %d\n", cfg_offx60);
+        fprintf(f, "desplazamiento60_y = %d\n", cfg_offy60);
+    }
     fprintf(f, "# ritmo_tele: 1 = un frame por refresco (solo NTSC/480p)\n");
     fprintf(f, "ritmo_tele = %d\n", cfg_tvsync);
     fprintf(f, "# nucleo_68000: c68k (rapido) o musashi\n");
@@ -296,8 +347,11 @@ static int video_load_mode(void)
         if (!strcmp(key, "modo_video")) m = iv;
         else if (!strcmp(key, "sonido_hz")) { for (int i = 0; i < 4; i++) if (core_rates_cfg[i] == iv) cfg_rate_idx = i; }
         else if (!strcmp(key, "saltar_imagenes")) cfg_autoskip = iv ? 1 : 0;
-        else if (!strcmp(key, "desplazamiento_x")) { if (iv > -40 && iv < 40) cfg_offx = iv; }
-        else if (!strcmp(key, "desplazamiento_y")) { if (iv > -40 && iv < 40) cfg_offy = iv; }
+        else if (!strcmp(key, "desplazamiento_x")) { if (iv > -60 && iv < 60) cfg_offx = iv; }
+        else if (!strcmp(key, "desplazamiento_y")) { if (iv > -60 && iv < 60) cfg_offy = iv; }
+        else if (!strcmp(key, "desplazamiento60_x")) { if (iv > -60 && iv < 60) cfg_offx60 = iv; }
+        else if (!strcmp(key, "desplazamiento60_y")) { if (iv > -60 && iv < 60) cfg_offy60 = iv; }
+        else if (!strcmp(key, "forzar_60hz")) cfg_60 = iv ? 1 : 0;
         else if (!strcmp(key, "ritmo_tele")) cfg_tvsync = iv ? 1 : 0;
         else if (!strcmp(key, "nucleo_68000")) bSekC68KEnabled = strcasecmp(val, "musashi") ? 1 : 0;
         else if (!strcmp(key, "saltar_esperas")) cfg_idle = iv ? 1 : 0;
@@ -444,6 +498,16 @@ static volatile int flip_req = -1;     /* buffer que hay que mostrar, o -1 */
 static int vs_handler_id = -1;
 
 static volatile u32 vs_tick = 0;      /* contador de ciclos en el ultimo vsync */
+static volatile int vs_shown = 0;     /* imagenes nuevas que han salido en la tele */
+
+/* Tres imagenes: la que se ve, la que espera su turno y la que se dibuja. Con
+   dos, si la anterior aun no habia salido no se podia dibujar la siguiente y se
+   perdia casi la mitad de las imagenes. */
+static u32 tb_addr[3];                /* direccion en VRAM (tb_addr[2] = 0: no hay tercera) */
+static u32 tb_orig[2];
+static int tb_draw = 0;
+static volatile int tb_show = 0;
+
 static int vsync_isr(int cause)
 {
     (void)cause;
@@ -451,16 +515,23 @@ static int vsync_isr(int cause)
     vs_tick = c;
     vs_count++;
     if (flip_req >= 0) {
-        GS_SET_DISPFB2(gsGlobal->ScreenBuffer[flip_req] / 8192, gsGlobal->Width / 64, gsGlobal->PSM, 0, 0);
+        GS_SET_DISPFB2(tb_addr[flip_req] / 8192, gsGlobal->Width / 64, gsGlobal->PSM, 0, disp_dby);
+        tb_show = flip_req;
         flip_req = -1;
+        vs_shown++;
     }
     ExitHandler();
     return 0;
 }
 
-static void vsync_async_begin(void)
+static void vsync_async_begin(u32 third)
 {
     flip_req = -1;
+    tb_addr[0] = tb_orig[0] = gsGlobal->ScreenBuffer[0];
+    tb_addr[1] = tb_orig[1] = gsGlobal->ScreenBuffer[1];
+    tb_addr[2] = third;
+    tb_draw = gsGlobal->ActiveBuffer & 1;
+    tb_show = tb_draw ^ 1;
     if (vs_handler_id < 0) vs_handler_id = gsKit_add_vsync_handler(vsync_isr);
     if (vs_handler_id < 0) logf_("Aviso: no se pudo instalar la interrupcion de vsync\n");
 }
@@ -479,19 +550,69 @@ static void vsync_async_end(void)
         while (flip_req >= 0 && vs_count - t < 3) ;
         gsKit_remove_vsync_handler(vs_handler_id);
         vs_handler_id = -1;
+        /* dejar gsKit como estaba: se ve la 0 y se dibuja en la 1 */
+        gsGlobal->ScreenBuffer[0] = tb_orig[0];
+        gsGlobal->ScreenBuffer[1] = tb_orig[1];
+        GS_SET_DISPFB2(tb_orig[0] / 8192, gsGlobal->Width / 64, gsGlobal->PSM, 0, 0);
+        gsGlobal->ActiveBuffer = 1;
+        gsKit_setactive(gsGlobal);
     }
     flip_req = -1;
+}
+
+/* antes de dibujar: con dos imagenes hay que esperar a que salga la pendiente */
+static void video_wait_free(void)
+{
+    if (vs_handler_id < 0 || tb_addr[2]) return;
+    double tw = now_sec();
+    while (flip_req >= 0 && now_sec() - tw < 0.1) ;
 }
 
 static void video_flip_async(void)
 {
     if (vs_handler_id < 0) { video_flip(); return; }
     gsKit_queue_exec(gsGlobal);
-    flip_req = gsGlobal->ActiveBuffer & 1;   /* mostrar lo que acabamos de dibujar */
-    gsGlobal->ActiveBuffer ^= 1;             /* y dibujar en el otro a partir de ahora */
+    int d = tb_draw, next;
+    DIntr();
+    if (tb_addr[2]) next = (flip_req >= 0) ? flip_req      /* la que esperaba ya no hace falta: esta es mas nueva */
+                                           : 3 - d - tb_show;
+    else next = d ^ 1;
+    flip_req = d;
+    EIntr();
+    tb_draw = next;
+    gsGlobal->ScreenBuffer[gsGlobal->ActiveBuffer & 1] = tb_addr[next];
     gsKit_setactive(gsGlobal);
     gsKit_TexManager_nextFrame(gsGlobal);
 }
+static volatile int mh_count = 0;
+static volatile u32 mh_first = 0, mh_last = 0;
+static int mh_isr(int cause)
+{
+    (void)cause;
+    u32 c; __asm__ __volatile__("mfc0 %0, $9" : "=r"(c));
+    if (!mh_count) mh_first = c;
+    mh_last = c; mh_count++;
+    ExitHandler(); return 0;
+}
+
+/* refrescos por segundo contados con la interrupcion de vsync del GS (no depende
+   de lo que tarde en dibujar) */
+static float measure_hz_irq(void)
+{
+    int id = gsKit_add_vsync_handler(mh_isr);
+    if (id < 0) return 0;
+    double t0 = now_sec();
+    while (now_sec() - t0 < 0.05) ;
+    DIntr(); mh_count = 0; EIntr();
+    t0 = now_sec();
+    while (now_sec() - t0 < 0.5) ;
+    gsKit_remove_vsync_handler(id);
+    /* tiempo exacto entre el primer aviso y el ultimo (contarlos en medio
+       segundo daba 58 o 60 cuando eran 59.94, y se perdian imagenes) */
+    int n = mh_count - 1; u32 dt = mh_last - mh_first;
+    return (n > 0 && dt) ? (float)(n * 294912000.0 / dt) : 0;
+}
+
 static void measure_hz(void)
 {
     for (int i = 0; i < 3; i++) gsKit_sync_flip(gsGlobal);
@@ -502,7 +623,32 @@ static void measure_hz(void)
         gsKit_sync_flip(gsGlobal);
     }
     double el = now_sec() - t0;
-    if (el > 0.1) g_hz = (float)(30.0 / el);
+    float hz_flip = el > 0.1 ? (float)(30.0 / el) : 0;
+    float hz_irq = measure_hz_irq();
+    logf_("Tele: modo pedido %s (SetGsCrt %d, %d, %d), medido %.2f Hz (cambios de imagen) / %.2f Hz (interrupciones)\n",
+          vmodes[cur_vmode].name, gsGlobal->Interlace, gsGlobal->Mode, gsGlobal->Field, hz_flip, hz_irq);
+    if (cur_vmode != 0 && hz_irq > 1 && hz_irq < 55) {
+        /* Se ha pedido 60 Hz y el GS sigue a 50: se repite la orden una vez por si
+           algo la deshizo (se apunta en el registro para saber que pasa) */
+        SetGsCrt(gsGlobal->Interlace, gsGlobal->Mode, gsGlobal->Field);
+        float hz2 = measure_hz_irq();
+        logf_("Tele: AVISO, se pidio 60 Hz y sale a %.2f Hz; repetido SetGsCrt -> %.2f Hz\n", hz_irq, hz2);
+        if (hz2 < 55 && cur_vmode == 1 && cfg_60) {
+            /* la consola no hace caso: se escribe el tiempo vertical de 525 lineas
+               directamente en el GS (SYNCV), como hace GSM / Open PS2 Loader para
+               sacar 60 Hz en consolas PAL */
+            *(volatile u64 *)0x12000060 = ((u64)6 << 53) | ((u64)480 << 42) | ((u64)6 << 32) | ((u64)26 << 20) | ((u64)6 << 10) | 1;
+            __asm__ __volatile__("sync.l; sync.p;");
+            hz2 = measure_hz_irq();
+            g_forced60 = hz2 > 55;
+            video_apply_offset();
+            logf_("Tele: SYNCV directo -> %.2f Hz | posicion 50 Hz %d,%d / 60 Hz %d,%d, recorte %d\n",
+                  hz2, cfg_offx, cfg_offy, cfg_offx60, cfg_offy60, disp_dby);
+        }
+        hz_irq = hz2;
+        if (hz2 > 1) hz_irq = hz2;
+    }
+    g_hz = hz_irq > 1 ? hz_irq : hz_flip;
 }
 
 /* ======================================================= UI framebuffer === */
@@ -726,6 +872,7 @@ static int snd_out_cap = 0;
    El audio de cada frame se manda a la IOP de una sola vez. */
 static int snd_out_pos = 0;   /* muestras acumuladas en snd_out */
 static int snd_queued = 0;
+static int snd_ring = 0;       /* tamano de la cola de audsrv */
 static float snd_q_avg = -1.0f;
 static short *rs_tmp = NULL;  /* 3 muestras del frame anterior + frame actual */
 static int rs_tmp_cap = 0;
@@ -746,15 +893,7 @@ static void audio_begin(void)
     snd_queued = audsrv_queued();
 }
 
-static inline int cr_interp(int p0, int p1, int p2, int p3, float f)
-{
-    float a = -0.5f * p0 + 1.5f * p1 - 1.5f * p2 + 0.5f * p3;
-    float b = (float)p0 - 2.5f * p1 + 2.0f * p2 - 0.5f * p3;
-    float c = 0.5f * (p2 - p0);
-    int v = (int)(((a * f + b) * f + c) * f + (float)p1);
-    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-    return v;
-}
+static inline int cr_clip(float x) { int v = (int)x; return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
 
 static void audio_push(const short *in, int in_len)
 {
@@ -789,8 +928,12 @@ static void audio_push(const short *in, int in_len)
         int i = pos >> 16;
         float f = (pos & 0xffff) * (1.0f / 65536.0f);
         const short *t = rs_tmp + (i - 1) * 2;
-        o[n * 2]     = (short)cr_interp(t[0], t[2], t[4], t[6], f);
-        o[n * 2 + 1] = (short)cr_interp(t[1], t[3], t[5], t[7], f);
+        /* pesos Catmull-Rom, comunes a los dos canales */
+        float f2 = f * f, f3 = f2 * f;
+        float w0 = -0.5f * f3 + f2 - 0.5f * f, w1 = 1.5f * f3 - 2.5f * f2 + 1.0f;
+        float w2 = -1.5f * f3 + 2.0f * f2 + 0.5f * f, w3 = 0.5f * f3 - 0.5f * f2;
+        o[n * 2]     = (short)cr_clip(t[0] * w0 + t[2] * w1 + t[4] * w2 + t[6] * w3);
+        o[n * 2 + 1] = (short)cr_clip(t[1] * w0 + t[3] * w1 + t[5] * w2 + t[7] * w3);
         n++;
         pos += step;
     }
@@ -805,7 +948,9 @@ static void audio_flush(void)
 {
     if (!snd_out_pos) return;
     int bytes = snd_out_pos * 4;
-    if (audsrv_available() >= bytes)
+    /* lo que hay en cola ya se ha preguntado en audio_begin: el hueco es el resto
+       (cada pregunta a la IOP cuesta tiempo) */
+    if (snd_ring - (snd_queued - bytes) >= bytes)
         audsrv_play_audio((const char *)snd_out, bytes);
     snd_out_pos = 0;
 }
@@ -831,6 +976,7 @@ static void audio_restart(void)
     fmt.channels = 2;
     audsrv_set_format(&fmt);
     audsrv_set_volume(MAX_VOLUME);
+    snd_ring = audsrv_available() + audsrv_queued();
 }
 
 static void audio_init(void)
@@ -1084,7 +1230,7 @@ static void input_apply(void)
 }
 
 extern void (*BurnTrace)(const char *msg);
-extern "C++" { extern uint32_t nProfSekTicks, nProfZetTicks; extern uint32_t nProfSlot[8];
+extern "C++" { extern uint32_t nProfSekTicks, nProfZetTicks; extern uint32_t nProfSlot[12]; extern INT32 nPS2InterleaveMax;
                 extern UINT32 *pBurnPS2Direct32; extern INT32 nBurnPS2DirectW, nBurnPS2DirectH; }
 static GSTEXTURE directTex;
 static void trace_fn(const char *m) { logf_("    %s\n", m); }
@@ -1206,7 +1352,7 @@ static void run_game(int drv)
         logf_("Memoria: zona de juegos %.1f MB, sistema libre %.0f KB\n", arena_bytes / 1048576.0, largest_free_block() / 1024.0);
         nBurnPS2ArenaPeak = 0;
     }
-    c68k_idle_on = z80_idle_on = cfg_idle;
+    c68k_idle_on = z80_idle_on = ps2cpu_idle_on = cfg_idle;
     nPS2GsWanted = cfg_gs; nPS2GsSupported = 0; nPS2GsReady = 0; PS2GsList = NULL;
     int ret = BurnDrvInit();
     close_zips();
@@ -1274,7 +1420,23 @@ static void run_game(int drv)
           nPS2GsSupported ? "GS" : "procesador");
     logf_("Ritmo: juego %.2f Hz, tele %.2f Hz -> %s\n", g_game_hz, g_hz,
           ratio == 1.0f ? "un frame por refresco" : "velocidad real (reloj)");
-    vsync_async_begin();
+    /* tercera imagen: con el GS dibujando, detras de sus graficos; si dibuja el
+       procesador, en el sitio que usaria el GS */
+    u32 third = 0, cp_saved = gsGlobal->CurrentPointer;
+    {
+        u32 sz = gsKit_texture_size(gsGlobal->Width, gsGlobal->Height, gsGlobal->PSM);
+        if (nPS2GsSupported) {
+            u32 a = (gsGlobal->CurrentPointer + 8191) & ~8191u;
+            if (a + sz + 256 * 1024 <= 4 * 1024 * 1024) {
+                third = a;
+                gsGlobal->CurrentPointer = a + sz;
+                gsKit_TexManager_init(gsGlobal);
+            }
+        } else third = gsr_vram_base();
+        logf_("Imagenes en memoria de video: %d\n", third ? 3 : 2);
+    }
+    vsync_async_begin(third);
+    if (ratio == 1.0f) g_game_hz = g_hz;       /* un frame por refresco: velocidad real (59.5-60) */
     /* reloj del juego en frames: en NTSC (1:1) lo marcan los refrescos de la
        tele; en PAL, el tiempo real (60 frames por segundo exactos) */
     int lock = (ratio == 1.0f) && vs_handler_id >= 0;
@@ -1284,8 +1446,8 @@ static void run_game(int drv)
     int done = 0;          /* frames emulados */
     int skip_run = 0;      /* frames seguidos sin dibujar */
     float est_draw = 1.0f, est_nodraw = 0.6f;   /* coste medio, en frames */
-    int cadence = 1;                            /* se dibuja 1 de cada 'cadence' frames */
-    int cad_up = 0, cad_down = 0;
+    float tv_ratio = (ratio > 1.0f) ? 1.0f / ratio : 1.0f;   /* parte de los frames que la tele puede mostrar */
+    float draw_f = tv_ratio, draw_acc = 0;
 
     /* estadisticas */
     int frames = 0, drawn = 0, skipped_total = 0;
@@ -1295,7 +1457,8 @@ static void run_game(int drv)
     double t_draw = 0, t_nodraw = 0; int n_draw = 0, n_nodraw = 0;
     nProfSekTicks = nProfZetTicks = 0;
     double emu_acc = 0, stat_t0 = now_sec();
-    int stat_emu = 0, stat_vs0 = vs_count;
+    int pos_hold = 0, pos_moved = 0;            /* mover la imagen con L2 + cruceta */
+    int stat_emu = 0, stat_vs0 = vs_count, stat_sh0 = vs_shown;
     double all_emu = 0; int all_frames = 0, all_skips = 0, all_drops = 0, drops = 0;
     int underruns = 0, log_secs = 0;
     u32 gs_ticks = 0; int gs_frames = 0;
@@ -1347,6 +1510,19 @@ static void run_game(int drv)
             if (PRESSED(PAD_SQUARE)) bilinear ^= 1;
             if (PRESSED(PAD_CIRCLE)) { rot = (rot + 1) % 3; aspect = (rot == 0) ? 4.0f / 3.0f : 3.0f / 4.0f; }
             if (PRESSED(PAD_CROSS)) { cfg_autoskip ^= 1; video_save_mode(); }
+            /* L2 + cruceta: mover la imagen (mantener para seguir moviendo) */
+            if (pad_now[0] & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)) {
+                if (pos_hold == 0 || (pos_hold > 20 && (pos_hold & 3) == 0)) {
+                    int *ox = cur_offx(), *oy = cur_offy();
+                    if ((pad_now[0] & PAD_LEFT) && *ox > -59) (*ox)--;
+                    if ((pad_now[0] & PAD_RIGHT) && *ox < 59) (*ox)++;
+                    if ((pad_now[0] & PAD_UP) && *oy > -59) (*oy)--;
+                    if ((pad_now[0] & PAD_DOWN) && *oy < 59) (*oy)++;
+                    video_apply_offset();
+                    pos_moved = 1;
+                }
+                pos_hold++;
+            } else pos_hold = 0;
             u32 save = pad_now[0];
             pad_now[0] = 0;              /* no pasar los botones al juego */
             input_apply();
@@ -1355,35 +1531,33 @@ static void run_game(int drv)
             input_apply();
         }
 
-        /* Dibujar solo si la imagen anterior ya esta en pantalla (si no, se
-           perderia) y si, dibujando, no acabamos mas de un frame tarde. El
-           sonido tiene 5 frames de margen, asi que ese retraso no se oye. */
-        /* Cadencia regular: si no da tiempo a dibujar todos los frames, se dibuja
-           exactamente 1 de cada N (N se elige con el coste medio medido), porque
-           saltar imagenes de forma irregular se ve como tirones. */
+        /* Que parte de los frames se dibuja: todos los que la tele puede mostrar
+           (tele/juego: 50 de cada 60, o 60 de 60) si da tiempo; si no, los mas
+           que quepan, repartidos por igual. */
         {
-            /* con calma: subir si va justo durante medio segundo (o si ya va
-               tarde), bajar solo tras 2 segundos con margen de sobra; cada
-               cambio de cadencia se nota como un salto */
-            float c_now = (est_draw + (cadence - 1) * est_nodraw) / cadence;
-            if (c_now > 0.97f && cadence < 4) {
-                if (++cad_up >= 30 || late > 1.0) { cadence++; cad_up = cad_down = 0; }
-            } else cad_up = 0;
-            if (cadence > 1) {
-                int n = cadence - 1;
-                if ((est_draw + (n - 1) * est_nodraw) / n < 0.82f) {
-                    if (++cad_down >= 120) { cadence--; cad_up = cad_down = 0; }
-                } else cad_down = 0;
-            }
+            float maxf = tv_ratio, den = est_draw - est_nodraw;
+            float want = maxf;
+            if (est_draw > 0.97f) want = (den > 0.02f) ? (0.97f - est_nodraw) / den : 0.25f;
+            if (late > 0.7) want -= 0.15f;              /* recuperar el retraso poco a poco */
+            if (want > maxf) want = maxf;
+            if (want < 0.25f) want = 0.25f;
+            draw_f += (want - draw_f) * ((want < draw_f) ? 0.10f : 0.03f);
+            if (maxf - draw_f < 0.02f && want == maxf) draw_f = maxf;
         }
         int draw;
-        /* sin autoskip: se dibujan todas las imagenes que la tele puede mostrar.
-           Solo se omite un frame si la imagen anterior aun no ha salido en
-           pantalla (en PAL el juego hace 60 frames y la tele muestra 50). */
-        if (!cfg_autoskip) draw = (flip_req < 0);
-        else if (skip_run + 1 < cadence) draw = 0;
-        else if (flip_req >= 0) draw = 0;
-        else draw = (late < 1.5) || (skip_run >= 2 * cadence + 2 && late < 3.0);
+        draw_acc += cfg_autoskip ? draw_f : tv_ratio;
+        if (draw_acc > 1.5f) draw_acc = 1.5f;
+        /* si la imagen anterior sigue esperando y no va a salir antes de que esta
+           este lista, dibujar seria tirar una de las dos: se deja para el siguiente */
+        int room = 1;
+        if (flip_req >= 0) {
+            u32 nt; __asm__ __volatile__("mfc0 %0, $9" : "=r"(nt));
+            float to_vs = 1.0f / g_hz - (float)(u32)(nt - vs_tick) / 294912000.0f;
+            room = to_vs < est_draw / g_game_hz * 0.97f;
+        }
+        draw = room && ((cfg_autoskip && draw_f < tv_ratio) ? draw_acc >= 0.9999f : 1);
+        if (cfg_autoskip && draw && late > 2.0 && skip_run < 8) draw = 0;
+        if (draw) { draw_acc -= 1.0f; if (draw_acc < 0) draw_acc = 0; }
         skip_run = draw ? 0 : skip_run + 1;
 
         pBurnPS2Direct32 = NULL;
@@ -1431,10 +1605,7 @@ static void run_game(int drv)
 
         /* el buffer de dibujo sigue en pantalla hasta que la interrupcion
            cambie al que acabamos de pedir: esperar si hace falta (casi nunca) */
-        {
-            double tw = now_sec();
-            while (flip_req >= 0 && now_sec() - tw < 0.1) ;
-        }
+        video_wait_free();
 
         /* juegos que dibuja el GS: la lista del driver se pinta en la VRAM */
         int gs_done = 0;
@@ -1474,7 +1645,8 @@ static void run_game(int drv)
 
         double el = now_sec() - stat_t0;
         if (el >= 1.0) {
-            fps = drawn / el;                                  /* imagenes mostradas */
+            fps = (vs_handler_id >= 0 ? vs_shown - stat_sh0 : drawn) / el;   /* imagenes que han salido en la tele */
+            stat_sh0 = vs_shown;
             speed = 100.0f * (float)(frames / el) / g_game_hz; /* velocidad del juego */
             emu_ms = stat_emu ? (float)(emu_acc * 1000.0 / stat_emu) : 0;
             sek_ms = stat_emu ? (float)(nProfSekTicks / 294912.0 / stat_emu) : 0;
@@ -1493,15 +1665,23 @@ static void run_game(int drv)
                           nProfSlot[0] / e, nProfSlot[1] / e, nProfSlot[2] / e, nProfSlot[3] / e,
                           nProfSlot[4] / d, nProfSlot[5] / d, nProfSlot[6] / d, nProfSlot[7] / d);
                 }
+                {
+                    u32 im, dm2; hwperf_stop(&im, &dm2);
+                    float e = stat_emu ? 294912.0f * stat_emu : 1;
+                    if (log_secs < 90 && stat_emu)
+                        logf_("  Medido: CPU Konami %.1f ms, YM2151 %.1f ms, K053260 %.1f ms | fallos de cache por frame: codigo %u, datos %u | trozos max %d\n",
+                              nProfSlot[8] / e, nProfSlot[9] / e, nProfSlot[10] / e, im / stat_emu, dm2 / stat_emu, (int)nPS2InterleaveMax);
+                    hwperf_start();
+                }
                 memset(nProfSlot, 0, sizeof(nProfSlot));
             }
             t_draw = t_nodraw = 0; n_draw = n_nodraw = 0;
             nProfSekTicks = nProfZetTicks = 0;
             {
-                static unsigned int i68 = 0, iz = 0;
+                static unsigned int i68 = 0, iz = 0, io = 0;
                 if (log_secs < 90 && cfg_idle)
-                    logf_("  Esperas saltadas: 68000 %.2f Mciclos/s, Z80 %.2f Mciclos/s\n", (c68k_idle_cycles - i68) / 1e6, (z80_idle_cycles - iz) / 1e6);
-                i68 = c68k_idle_cycles; iz = z80_idle_cycles;
+                    logf_("  Esperas saltadas: 68000 %.2f Mciclos/s, Z80 %.2f Mciclos/s, 6809/6309/Konami/HuC6280 %.2f Mciclos/s\n", (c68k_idle_cycles - i68) / 1e6, (z80_idle_cycles - iz) / 1e6, (ps2cpu_idle_cycles - io) / 1e6);
+                i68 = c68k_idle_cycles; iz = z80_idle_cycles; io = ps2cpu_idle_cycles;
             }
             if (gs_frames && log_secs < 90) {
                 logf_("  GS: %d imagenes, %.1f ms cada una en preparar, %d cuadrados, %d casillas subidas, %d cambios de paleta, %d envios\n",
@@ -1509,8 +1689,8 @@ static void run_game(int drv)
             }
             gs_ticks = 0; gs_frames = 0; gsr_stat_quads = gsr_stat_uploads = gsr_stat_states = gsr_stat_flushes = 0;
             if (log_secs++ < 90)
-                logf_("  Ritmo: 1 de cada %d | %d frames, %d imagenes, %d vsync | coste %.2f/%.2f frames (con/sin dibujo) | retraso max %.2f | cola %.1f frames | descartados %d, sin sonido %d\n",
-                      cadence, stat_emu, drawn, vs_count - stat_vs0, est_draw, est_nodraw, late_max,
+                logf_("  Ritmo: dibuja %.0f%% | %d frames, %d dibujados, %d vsync | coste %.2f/%.2f frames (con/sin dibujo) | retraso max %.2f | cola %.1f frames | descartados %d, sin sonido %d\n",
+                      draw_f * 100.0f, stat_emu, drawn, vs_count - stat_vs0, est_draw, est_nodraw, late_max,
                       q_n ? q_sum / q_n : 0.0f, drops, underruns);
             stat_vs0 = vs_count; late_max = 0; q_sum = 0; q_n = 0;
             all_emu += emu_acc; all_frames += stat_emu; all_skips += skipped_total; all_drops += drops;
@@ -1524,7 +1704,13 @@ static void run_game(int drv)
         }
     }
 
+    { u32 a, b; hwperf_stop(&a, &b); }
     vsync_async_end();
+    if (pos_moved) {                            /* se guarda al salir: el USB daria un tiron en la partida */
+        video_save_mode();
+        logf_("Posicion de la imagen: %d,%d (60 Hz forzados: %s)\n", *cur_offx(), *cur_offy(), g_forced60 ? "si" : "no");
+    }
+    if (gsGlobal->CurrentPointer != cp_saved) { gsGlobal->CurrentPointer = cp_saved; gsKit_TexManager_init(gsGlobal); }
     g_log_buffered = 0;
     log_flush();
     if (all_frames)
@@ -1736,7 +1922,7 @@ static void opt_value(int i, char *buf, int n)
         case OPT_IDLE:   snprintf(buf, n, "%s", cfg_idle ? "Si" : "No"); break;
         case OPT_68K:    snprintf(buf, n, "%s", bSekC68KEnabled ? "C68K" : "Musashi"); break;
         case OPT_TVSYNC: snprintf(buf, n, "%s", g_hz < 55.0f ? "solo 60Hz" : (cfg_tvsync ? "Si" : "No")); break;
-        case OPT_POS:    snprintf(buf, n, "%d, %d", cfg_offx, cfg_offy); break;
+        case OPT_POS:    snprintf(buf, n, "%d, %d", *cur_offx(), *cur_offy()); break;
     }
 }
 
@@ -1886,11 +2072,11 @@ int main(int argc, char *argv[])
             /* opciones */
             if (pos_adjust) {
                 int ch = 0;
-                if (PRESSED(PAD_LEFT))  { cfg_offx--; ch = 1; }
-                if (PRESSED(PAD_RIGHT)) { cfg_offx++; ch = 1; }
-                if (PRESSED(PAD_UP))    { cfg_offy--; ch = 1; }
-                if (PRESSED(PAD_DOWN))  { cfg_offy++; ch = 1; }
-                if (PRESSED(PAD_SQUARE)) { cfg_offx = cfg_offy = 0; ch = 1; }
+                if (PRESSED(PAD_LEFT))  { (*cur_offx())--; ch = 1; }
+                if (PRESSED(PAD_RIGHT)) { (*cur_offx())++; ch = 1; }
+                if (PRESSED(PAD_UP))    { (*cur_offy())--; ch = 1; }
+                if (PRESSED(PAD_DOWN))  { (*cur_offy())++; ch = 1; }
+                if (PRESSED(PAD_SQUARE)) { if (g_forced60) cfg_offx60 = cfg_offy60 = OFF_NONE; else cfg_offx = cfg_offy = 0; ch = 1; }
                 if (ch) { video_apply_offset(); video_save_mode(); }
                 if (PRESSED(PAD_CROSS) || PRESSED(PAD_CIRCLE)) pos_adjust = 0;
             } else {

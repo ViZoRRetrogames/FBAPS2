@@ -684,7 +684,7 @@ static INT32 DrvFrame()
 			BurnGunMakeInputs(1, (INT16)LethalGun2, (INT16)LethalGun3);
 	}
 
-	INT32 nInterleave = nBurnSoundLen;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nBurnSoundLen);
 	INT32 nCyclesTotal[2] = { 3000000 / 60, 6000000 / 60 };
 	INT32 nCyclesDone[2] = { 0, 0 };
 

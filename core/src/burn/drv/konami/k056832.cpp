@@ -469,6 +469,67 @@ static inline UINT32 alpha_blend(UINT32 d, UINT32 s, UINT32 p)
 		((((s & 0x00ff00) * p) + ((d & 0x00ff00) * a)) & 0x00ff0000)) >> 8;
 }
 
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+void K056832PS2GsBank() { PS2GsSetBank(0, K056832RomExp, 8, 8, K056832RomExpMask + 1); }
+
+// Igual que draw_layer_internal pero anade las casillas a la lista del GS
+static void list_layer_internal(INT32 layer, INT32 pageIndex, INT32 *clip, INT32 scrollx, INT32 scrolly, INT32 flags)
+{
+	static const UINT8 sm[4][4] = {{6, 0x3f, 0, 0x00}, {4, 0x0f, 2, 0x30}, {2, 0x03, 2, 0x3c}, {0, 0x00, 2, 0x3f}};
+	scrollx &= 0x1ff; scrolly &= 0xff;
+	const INT32 minx = clip[0], maxx = clip[1], miny = clip[2], maxy = clip[3];
+	const INT32 opaque = flags & K056832_LAYER_OPAQUE;
+
+	if (m_layer_association) {
+		layer = m_layer_assoc_with_page[pageIndex];
+		if (layer == -1) layer = 0;
+	} else layer = m_active_layer;
+
+	const UINT8 *smptr = sm[(k056832Regs[3] >> 6) & 3];
+	const INT32 flipen = (k056832Regs[1] >> (layer << 1)) & 3;
+
+	INT32 cx[64], cc[64], n = 0;		// columnas visibles
+	for (INT32 c = 0; c < 64; c++) {
+		INT32 sx = c * 8 - scrollx;
+		if (sx < -7) sx += 512;
+		if (tilemap_flip & 1) sx = (512 - 8) - sx;
+		if (sx < (minx - 7) || sx > maxx) continue;
+		cx[n] = sx; cc[n++] = c;
+	}
+
+	for (INT32 r = 0; r < 32; r++) {
+		INT32 sy = r * 8 - scrolly;
+		if (sy < -7) sy += 256;
+		if (tilemap_flip & 2) sy = (256 - 8) - sy;
+		if (sy < (miny - 7) || sy > maxy) continue;
+		const UINT16 *row = &K056832VideoRAM[(pageIndex << 12) + (r << 7)];
+
+		INT32 y0 = sy < miny ? miny : sy, y1 = sy + 7 > maxy ? maxy : sy + 7;
+		const INT32 h = y1 - y0 + 1, voff = y0 - sy;
+
+		for (INT32 k = 0; k < n; k++) {
+			INT32 attr = row[cc[k] * 2], code = row[cc[k] * 2 + 1];
+			INT32 color = (attr & smptr[1]) | (attr >> smptr[2] & smptr[3]);
+			INT32 g_flags = flipen & (attr >> smptr[0]) & 3;
+			m_callback(layer, &code, &color, &g_flags);
+			if (!opaque && K056832TransTab[code]) continue;
+			g_flags ^= tilemap_flip & 3;
+
+			INT32 sx = cx[k], x0 = sx < minx ? minx : sx, x1 = sx + 7 > maxx ? maxx : sx + 7;
+			INT32 w = x1 - x0 + 1, uoff = x0 - sx;
+			INT32 q = nPS2GsCount;
+			PS2GsAdd(0, code, color, x0 - CLIP_MINX, y0 - CLIP_MINY, w, h, ((g_flags & 1) ? PS2GS_FLIPX : 0) | ((g_flags & 2) ? PS2GS_FLIPY : 0) | (opaque ? PS2GS_VAR_OPAQUE : PS2GS_VAR_NORMAL));
+			if (nPS2GsCount != q && (w != 8 || h != 8)) {
+				PS2GsQuad *p = &PS2GsList[q];
+				p->u = (g_flags & 1) ? 8 - uoff - w : uoff; p->su = w;
+				p->v = (g_flags & 2) ? 8 - voff - h : voff; p->sv = h;
+			}
+		}
+	}
+}
+#endif
+
 static void draw_layer_internal(INT32 layer, INT32 pageIndex, INT32 *clip, INT32 scrollx, INT32 scrolly, INT32 flags, INT32 priority)
 {
 	static const struct K056832_SHIFTMASKS
@@ -849,6 +910,26 @@ void K056832Draw(INT32 layer, UINT32 flags, UINT32 priority)
 				else
 					dx = ((INT32)p_scroll_data[sdat_offs]<<16 | (INT32)p_scroll_data[sdat_offs + 1]) + corr;
 
+#if defined(BUILD_PS2)
+				if (PS2GsListing()) {	// lineas seguidas con el mismo desplazamiento: una sola tira
+					INT32 sw = sdat_walk, ly = line_y;
+					while (ly + line_height < line_endy) {
+						INT32 so = (sw + sdat_adv) & sdat_wrapmask, ndx;
+						if ((scrollmode == 2) && (flags & K056832_DRAW_FLAG_MIRROR) && (flipy))
+							ndx = ((INT32)p_scroll_data[so + 0x1e0 + 14]<<16 | (INT32)p_scroll_data[so + 0x1e0 + 15]) + corr;
+						else
+							ndx = ((INT32)p_scroll_data[so]<<16 | (INT32)p_scroll_data[so + 1]) + corr;
+						if (ndx != dx) break;
+						sw += sdat_adv; ly += line_height;
+					}
+					if (ly != line_y) {
+						sdat_walk = sw; line_y = ly;
+						dmaxy = line_y + line_height - 1;
+						if (dmaxy > clipmaxy) dmaxy = clipmaxy;
+						clip_data[3] = (dmaxy > cmaxy ) ? cmaxy : dmaxy;
+					}
+				}
+#endif
 				if ((INT32)last_dx == dx) { if (last_visible) draw_layer_internal(layer, tmap, clip_data, tmap_scrollx, tmap_scrolly, flags, priority); continue; }
 				last_dx = dx;
 
@@ -904,6 +985,9 @@ void K056832Draw(INT32 layer, UINT32 flags, UINT32 priority)
 
 				tmap_scrollx = dx;
 
+#if defined(BUILD_PS2)
+				if (PS2GsListing()) { last_dx = 0x100000; list_layer_internal(layer, tmap, clip_data, tmap_scrollx, tmap_scrolly, flags); continue; }
+#endif
 				draw_layer_internal(layer, tmap, clip_data, tmap_scrollx, tmap_scrolly, flags, priority);
 			}
 		}

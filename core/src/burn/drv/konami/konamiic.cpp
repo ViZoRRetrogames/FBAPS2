@@ -25,6 +25,58 @@ INT32 konami_priority_used = 1;
 UINT8  *konami_priority_bitmap = NULL;
 UINT32 *konami_palette32;
 
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+// ---------------------------------------------------------------------------
+// PS2: dibujo por el GS conectado en los propios chips, no en cada juego.
+// Si la placa usa K052109 (fondos) con K051960, K053245 o K053247 (sprites) y
+// ningun chip que el GS no sepa dibujar, la lista se genera sola:
+//  - K052109UpdateScroll o KonamiClearBitmaps empiezan la lista del frame
+//  - cada K052109RenderLayer es una capa con su profundidad: 2, 4, 6...
+//  - la mascara de prioridad de cada sprite dice que capas lo tapan: su
+//    profundidad es justo menor que la de la primera que lo tapa
+//  - KonamiBlendCopy la da por terminada
+static INT32 gs_layers, gs_layer_pri[8], gs_pal_n = 0x800;
+
+void KonamiGsTryAuto()
+{
+	if (!nPS2GsWanted || nPS2GsSupported) return;
+	if (!KonamiIC_K052109InUse || !(KonamiIC_K051960InUse || KonamiIC_K053245InUse || KonamiIC_K053247InUse)) return;
+	if (KonamiIC_K051316InUse || KonamiIC_K053936InUse || KonamiIC_K056832InUse || KonamiIC_K053250InUse) return;
+	if (PS2GsInit(16384) == 0) nKonamiGsAuto = 1;
+	gs_pal_n = 0x800;
+}
+
+void KonamiGsDisable() { if (nKonamiGsAuto) PS2GsExit(); }
+
+static INT32 KonamiGsMaskZ(INT32 mask)
+{
+	for (INT32 k = 0; k < gs_layers; k++) if ((mask >> (gs_layer_pri[k] & 0x1f)) & 1) return 1 + 2 * k;
+	return 1 + 2 * gs_layers;
+}
+
+void KonamiGsFrame()
+{
+	if (!nKonamiGsAuto || !nPS2GsWanted || nPS2GsReady || !konami_palette32) return;
+	if (KonamiIC_K053247InUse && !K053247PS2GsBank()) return;		// sprites de mas de 16 colores
+	PS2GsBegin();
+	K052109PS2GsBank();
+	if (KonamiIC_K051960InUse) K051960PS2GsBank();
+	if (KonamiIC_K053245InUse) K053245PS2GsBank(0);
+	PS2GsSetPalette(konami_palette32, gs_pal_n / 16, konami_ps2_bgr);
+	nPS2GsShadowAlpha = 50;
+	pPS2GsSpriteZ = KonamiGsMaskZ;
+	gs_layers = 0;
+}
+
+void KonamiGsLayer(INT32 pri)
+{
+	if (gs_layers < 8) gs_layer_pri[gs_layers++] = pri;
+	nPS2GsCurZ = 2 * gs_layers;
+	nPS2GsCurZFlags = PS2GS_ZWRITE;
+}
+#endif
+
 static INT32 previous_depth = 0;
 static UINT16 *palette_lut = NULL;
 
@@ -122,6 +174,9 @@ void konami_rom_deinterleave_4(UINT8 *src, INT32 len)
 void KonamiRecalcPalette(UINT8 *src, UINT32 *dst, INT32 len)
 {
 	konami_palette32 = dst;
+#if defined(BUILD_PS2)
+	gs_pal_n = len / 2;
+#endif
 
 	UINT8 r,g,b;
 	UINT16 *p = (UINT16*)src;
@@ -195,6 +250,7 @@ void KonamiICExit()
 	KonamiIC_K051316InUse = 0;
 	KonamiIC_K053245InUse = 0;
 	KonamiIC_K053247InUse = 0;
+	KonamiIC_K053936InUse = 0;
 	KonamiIC_K053250InUse = 0;
 	KonamiIC_K055555InUse = 0;
 	KonamiIC_K054338InUse = 0;
@@ -240,17 +296,27 @@ void KonamiAllocateBitmaps()
 
 void KonamiClearBitmaps(UINT32 color)
 {
+#if defined(BUILD_PS2)
+	if (nKonamiGsAuto) {
+		KonamiGsFrame();
+		if (PS2GsListing()) { PS2GsFill(PS2GS_RAWCOLOR | (color & 0xffffff), 0, 0, nScreenWidth, nScreenHeight); return; }
+	}
+#endif
 	if (konami_priority_bitmap && konami_bitmap32) {
-		for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
-			konami_priority_bitmap[i] = 0;
-			konami_bitmap32[i] = color;
-		}
+		/* PS2: borrado por bloques en vez de pixel a pixel */
+		INT32 n = nScreenWidth * nScreenHeight;
+		memset(konami_priority_bitmap, 0, n);
+		if (color == 0) memset(konami_bitmap32, 0, n * sizeof(UINT32));
+		else for (INT32 i = 0; i < n; i++) konami_bitmap32[i] = color;
 	}
 }
 
 void KonamiBlendCopy(UINT32 *pPalette)
 {
 	pBurnDrvPalette = pPalette;
+#if defined(BUILD_PS2)
+	if (nKonamiGsAuto && PS2GsListing()) { PS2GsSetPalette(pPalette, gs_pal_n / 16, konami_ps2_bgr); return; }
+#endif
 
 	UINT32 *bmp = konami_bitmap32;
 

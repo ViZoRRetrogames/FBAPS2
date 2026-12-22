@@ -51,6 +51,7 @@
 
 *********************************************************/
 
+#include "ps2prof.h"
 #include "burnint.h"
 #include "k053260.h"
 
@@ -152,7 +153,15 @@ K053260_INLINE INT32 limit( INT32 val, INT32 max, INT32 min ) {
 #define MAXOUT 0x3fff
 #define MINOUT -0x4000
 
+static void K053260UpdateReal(INT32 chip, INT16 *pBuf, INT32 length);
 void K053260Update(INT32 chip, INT16 *pBuf, INT32 length)
+{
+	PROF_BEGIN(t);
+	K053260UpdateReal(chip, pBuf, length);
+	PROF_END(10, t);
+}
+
+static void K053260UpdateReal(INT32 chip, INT16 *pBuf, INT32 length)
 {
 #if defined FBA_DEBUG
 	if (!DebugSnd_K053260Initted) bprintf(PRINT_ERROR, _T("K053260Update called without init\n"));

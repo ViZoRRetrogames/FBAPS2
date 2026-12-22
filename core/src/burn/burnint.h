@@ -245,4 +245,15 @@ extern UINT8 DebugCPU_SH2Initted;
 
 void DebugTrackerExit();
 
+// PS2: con muchos trozos por imagen (nInterleave >= 128) el sonido se genera cada
+// nPS2SndBatch trozos en vez de en cada uno: el coste fijo de cada llamada a los chips
+// de sonido se paga 8 veces menos. Retraso maximo: unos 0.5 ms.
+extern INT32 nPS2SndBatch;
+// PS2: los drivers que hacen un trozo de ejecucion por cada muestra de sonido
+// (533 por imagen) pasan a 256 como mucho: se sincronizan cada ~65 us en vez de
+// cada ~31 us y se ahorra la mitad del coste de arrancar y parar las CPU
+extern INT32 nPS2InterleaveMax;
+#define PS2_INTERLEAVE_CAP(n) ((n) > nPS2InterleaveMax ? nPS2InterleaveMax : (n))
+#define PS2_SND_SLICE(i, n) (((n) < 128 && !((n) == 64 && nPS2SndBatch > 1 && ((i) & 1) == 0)) || nPS2SndBatch <= 1 || (((i) % nPS2SndBatch) == nPS2SndBatch - 1) || ((i) == (n) - 1))
+
 #endif

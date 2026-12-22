@@ -89,9 +89,14 @@ void K052109Init(UINT8 *pRomSrc, UINT8* pRomSrcExp, UINT32 RomMask);
 #ifdef BUILD_PS2
 struct PS2GfxLayout;
 void K052109SetRawFromExpanded(struct PS2GfxLayout *l, INT32 num);
+void KonamiGsTryAuto();
+void KonamiGsDisable();
+void KonamiGsFrame();
+void KonamiGsLayer(INT32 pri);
 void K052109PS2GsBank();
 void K051960PS2GsBank();
 void K053245PS2GsBank(INT32 chip);
+INT32 K053247PS2GsBank();
 void K053245SetRawFromExpanded(INT32 chip, struct PS2GfxLayout *l, INT32 num);
 #endif
 void K052109Exit();

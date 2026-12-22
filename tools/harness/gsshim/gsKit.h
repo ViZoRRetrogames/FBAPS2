@@ -56,3 +56,4 @@ typedef struct { u32 Width, Height; u8 PSM; u32 Vram; u32 TBW; u32 Filter; void 
 #define GS_SETREG_BITBLTBUF(sbp, sbw, spsm, dbp, dbw, dpsm) ((u64)(sbp) | ((u64)(sbw) << 16) | ((u64)(spsm) << 24) | ((u64)(dbp) << 32) | ((u64)(dbw) << 48) | ((u64)(dpsm) << 56))
 #define GS_SETREG_TEX0(tbp, tbw, psm, tw, th, tcc, tfx, cbp, cpsm, csm, csa, cld) ((u64)(tbp) | ((u64)(tbw) << 14) | ((u64)(psm) << 20) | ((u64)(tw) << 26) | ((u64)(th) << 30) | ((u64)(tcc) << 34) | ((u64)(tfx) << 35) | ((u64)(cbp) << 37) | ((u64)(cpsm) << 51) | ((u64)(csm) << 55) | ((u64)(csa) << 56) | ((u64)(cld) << 61))
 #define GS_PSMZ_16 0x02
+#define GS_PSMZ_32 0x00

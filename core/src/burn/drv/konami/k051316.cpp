@@ -48,6 +48,9 @@ void K051316Init(INT32 chip, UINT8 *gfx, UINT8 *gfxexp, INT32 mask, void (*callb
 	KonamiAllocateBitmaps();
 
 	KonamiIC_K051316InUse = 1;
+#if defined(BUILD_PS2)
+	KonamiGsDisable();		// el GS no sabe dibujar este chip
+#endif
 
 	K051316Offs[chip][0] = K051316Offs[chip][1] = 0;
 

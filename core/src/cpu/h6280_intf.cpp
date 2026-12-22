@@ -1,6 +1,7 @@
 #include "burnint.h"
 #include "h6280/h6280.h"
 #include "h6280_intf.h"
+#include "ps2_idle.h"
 #include <stddef.h>
 
 #define MAX_H6280	2	//
@@ -148,6 +149,7 @@ void h6280WritePort(UINT8 port, UINT8 data)
 //	bprintf (0, _T("%5.5x write port\n"), port);
 
 	if (sPointer->h6280WriteIO != NULL) {
+		ps2cpu_wcount++;
 		sPointer->h6280WriteIO(port, data);
 		return;
 	}
@@ -167,11 +169,12 @@ void h6280Write(UINT32 address, UINT8 data)
 //	bprintf (0, _T("%5.5x write\n"), address);
 
 	if (sPointer->mem[WRITE][address >> PAGE_SHIFT] != NULL) {
-		sPointer->mem[WRITE][address >> PAGE_SHIFT][address & PAGE_MASK] = data;
+		PS2_IDLE_RAMWRITE(&sPointer->mem[WRITE][address >> PAGE_SHIFT][address & PAGE_MASK], data);
 		return;
 	}
 
 	if (sPointer->h6280Write != NULL) {
+		ps2cpu_wcount++;
 		sPointer->h6280Write(address, data);
 		return;
 	}
@@ -195,7 +198,12 @@ UINT8 h6280Read(UINT32 address)
 	}
 
 	if (sPointer->h6280Read != NULL) {
-		return sPointer->h6280Read(address);
+		/* PS2: una lectura de hardware puede depender del tiempo, salvo las que el
+		   chip marca como estables dentro de un trozo (ver ym2151.c) */
+		ps2_hwread_stable = 0;
+		UINT8 r = sPointer->h6280Read(address);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 
 	return 0;

@@ -40,12 +40,13 @@
 #include <stddef.h>
 #define VERBOSE 0
 
-#define change_pc(x)	PC=x
+#define change_pc(x)	do {} while (0)
 #define logerror printf
 
 #define LOG(x)	do { if (VERBOSE) logerror x; } while (0)
 
-#define KONAMI_INLINE	inline
+/* PS2: todas las instrucciones se incrustan en una sola funcion (konamirun.inc) */
+#define KONAMI_INLINE	static inline __attribute__((always_inline))
 
 /* Konami Registers */
 typedef struct
@@ -66,6 +67,8 @@ typedef struct
 	INT32   hold_irq;
 	int     (*irq_callback)(int irqline);
 	void 	(*setlines_callback)( int lines ); /* callback called when A16-A23 are set */
+	INT32	icount;
+	PAIR	ea_;
 } konami_Regs;
 
 /* flag bits in the cc register */
@@ -79,10 +82,32 @@ typedef struct
 #define CC_E    0x80        /* entire state pushed */
 
 /* Konami registers */
-static konami_Regs konami;
+static konami_Regs konami_g;
+extern UINT8 *konami_mem[3][0x100];
+
+/* PS2: la estructura, el mapa de memoria y el contador de ciclos viven en registros
+   fijos del EE mientras corre la CPU (los conserva cualquier funcion llamada desde
+   aqui). KScope los pone y los devuelve en las entradas desde fuera. */
+#if defined(BUILD_PS2) && defined(__mips__)
+register konami_Regs *kReg asm("$23");
+register UINT8 *(*kMem)[0x100] asm("$22");
+register INT32 kIC asm("$21");
+register UINT32 kPC asm("$20");		/* PC: los 16 bits de abajo; los de arriba pueden llevar basura */
+struct KScope {
+	konami_Regs *a; UINT8 *(*b)[0x100]; INT32 c; UINT32 p;
+	__attribute__((always_inline)) KScope() { a = kReg; b = kMem; c = kIC; p = kPC; kReg = &konami_g; kMem = konami_mem; kPC = konami_g.pc.d; }
+	__attribute__((always_inline)) ~KScope() { kReg = a; kMem = b; kIC = c; konami_g.pc.d = kPC & 0xffff; kPC = p; }
+};
+#else
+#define kReg (&konami_g)
+#define kMem konami_mem
+#define kIC konami_g.icount
+static UINT32 kPC;
+struct KScope { UINT32 p; KScope() { p = kPC; kPC = konami_g.pc.d; } ~KScope() { konami_g.pc.d = kPC & 0xffff; kPC = p; } };
+#endif
+#define konami (*kReg)
 
 #define	pPPC    konami.ppc
-#define pPC 	konami.pc
 #define pU		konami.u
 #define pS		konami.s
 #define pX		konami.x
@@ -90,8 +115,8 @@ static konami_Regs konami;
 #define pD		konami.d
 
 #define	PPC		konami.ppc.w.l
-#define PC  	konami.pc.w.l
-#define PCD 	konami.pc.d
+#define PC  	kPC
+#define PCD 	(kPC & 0xffff)
 #define U		konami.u.w.l
 #define UD		konami.u.d
 #define S		konami.s.w.l
@@ -107,7 +132,7 @@ static konami_Regs konami;
 #define DPD 	konami.dp.d
 #define CC  	konami.cc
 
-static PAIR ea;         /* effective address */
+#define ea konami.ea_         /* effective address */
 #define EA	ea.w.l
 #define EAD ea.d
 
@@ -133,12 +158,12 @@ static int nCyclesToDo = 0;
 		else															\
 		{																\
 			CC &= ~CC_E;				/* save 'short' state */        \
-			PUSHWORD(pPC);												\
+			PUSHPC;												\
 			PUSHBYTE(CC);												\
 			konami.extra_cycles += 10;	/* subtract +10 cycles */		\
 		}																\
 		CC |= CC_IF | CC_II;			/* inhibit FIRQ and IRQ */		\
-		PCD = RM16(0xfff6); 											\
+		PC = RM16(0xfff6); 											\
 		change_pc(PC);					/* TS 971002 */ 				\
 	    if (konami.hold_irq == (1 << KONAMI_FIRQ_LINE)) {               \
 		    konami.hold_irq = 0;                                        \
@@ -159,7 +184,7 @@ static int nCyclesToDo = 0;
 		else															\
 		{																\
 			CC |= CC_E; 				/* save entire state */ 		\
-			PUSHWORD(pPC);												\
+			PUSHPC;												\
 			PUSHWORD(pU);												\
 			PUSHWORD(pY);												\
 			PUSHWORD(pX);												\
@@ -170,7 +195,7 @@ static int nCyclesToDo = 0;
 			konami.extra_cycles += 19;	 /* subtract +19 cycles */		\
 		}																\
 		CC |= CC_II;					/* inhibit IRQ */				\
-		PCD = RM16(0xfff8); 											\
+		PC = RM16(0xfff8); 											\
 		change_pc(PC);					/* TS 971002 */ 				\
 	    if (konami.hold_irq == (1 << KONAMI_IRQ_LINE)) {                \
 		    konami.hold_irq = 0;                                        \
@@ -180,14 +205,40 @@ static int nCyclesToDo = 0;
 	}
 
 /* public globals */
-static int konami_ICount;
+#define konami_ICount kIC
+
+/* PS2: espera activa generica (ver ps2_idle.h) */
+#include "../ps2_idle.h"
+static PS2IdleState ps2idle;
+static __attribute__((noinline)) void ps2_idle_back(void)
+{
+	if (!ps2cpu_idle_on || PS2IdleQuickMiss(&ps2idle, PCD) || PS2IdleQuickMiss(&ps2idle, PCD)) return;
+	struct { UINT32 d, x, y, u, s, dp, w, v; UINT8 cc, md, i0, i1, is, pad[3]; } st;
+	memset(&st, 0, sizeof(st));
+	st.d = konami.d.d; st.x = konami.x.d; st.y = konami.y.d; st.u = konami.u.d; st.s = konami.s.d; st.dp = konami.dp.d;
+	st.cc = konami.cc; st.i0 = konami.irq_state[0]; st.i1 = konami.irq_state[1]; st.is = konami.int_state;
+	unsigned int period = PS2IdleTest(&ps2idle, PCD, &st, sizeof(st), (unsigned int)-konami_ICount);
+	if (period) {
+		/* con una interrupcion pendiente y habilitada no se salta nada */
+		if ((konami.irq_state[0] && !(konami.cc & 0x10)) || (konami.irq_state[1] && !(konami.cc & 0x40))) return;
+		int skip = PS2IdleSkip(konami_ICount, period);
+		konami_ICount -= skip; ps2cpu_idle_cycles += skip;
+	}
+}
+#define PS2_IDLE_CHK(oldpc) if (PCD <= (UINT32)(oldpc)) ps2_idle_back();
+
 //int konami_Flags; /* flags for speed optimization (obsolete!!) */
 
 /* these are re-defined in konami.h TO RAM, ROM or functions in memory.c */
-#define RM(Addr)			KONAMI_RDMEM(Addr)
-#define WM(Addr,Value)		KONAMI_WRMEM(Addr,Value)
-#define ROP(Addr)			KONAMI_RDOP(Addr)
-#define ROP_ARG(Addr)		KONAMI_RDOP_ARG(Addr)
+/* PS2: acceso directo a las paginas de memoria (mismo resultado que konamiRead,
+   konamiWrite y konamiFetch, sin la llamada a funcion para la RAM y la ROM) */
+static inline __attribute__((always_inline)) UINT8 KonamiRdFast(UINT32 a) { a &= 0xffff; UINT8 *p = kMem[0][a >> 8]; return __builtin_expect(p != 0, 1) ? p[a & 0xff] : konamiRead(a); }
+static inline __attribute__((always_inline)) UINT8 KonamiOpFast(UINT32 a) { a &= 0xffff; UINT8 *p = kMem[2][a >> 8]; return __builtin_expect(p != 0, 1) ? p[a & 0xff] : konamiFetch(a); }
+static __attribute__((noinline)) void KonamiWrFast(UINT32 a, UINT8 d) { a &= 0xffff; UINT8 *p = kMem[1][a >> 8]; if (p) PS2_IDLE_RAMWRITE(&p[a & 0xff], d); else konamiWrite(a, d); }
+#define RM(Addr)			KonamiRdFast(Addr)
+#define WM(Addr,Value)		KonamiWrFast(Addr,Value)
+#define ROP(Addr)			KonamiOpFast(Addr)
+#define ROP_ARG(Addr)		KonamiOpFast(Addr)
 
 #define SIGNED(a)	(UINT16)(INT16)(INT8)(a)
 
@@ -200,6 +251,8 @@ static int konami_ICount;
 #define PULLBYTE(b) b=KONAMI_RDMEM(SD); S++
 #define PULLWORD(w) w=KONAMI_RDMEM(SD)<<8; S++; w|=KONAMI_RDMEM(SD); S++
 
+#define PUSHPC { PAIR t_; t_.d = PC; PUSHWORD(t_); }
+#define PSHUPC { PAIR t_; t_.d = PC; PSHUWORD(t_); }
 #define PSHUBYTE(b) --U; WM(UD,b);
 #define PSHUWORD(w) --U; WM(UD,w.b.l); --U; WM(UD,w.b.h)
 #define PULUBYTE(b) b=KONAMI_RDMEM(UD); U++
@@ -306,7 +359,9 @@ CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N
 	IMMBYTE(t); 						\
 	if( f ) 							\
 	{									\
+		UINT32 ps2op_ = PCD;		\
 		PC += SIGNED(t);				\
+		PS2_IDLE_CHK(ps2op_)			\
 		change_pc(PC);	/* TS 971002 */ \
 	}									\
 }
@@ -317,7 +372,9 @@ CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N,CC_N
 	if( f ) 							\
 	{									\
 		konami_ICount -= 1;				\
+		{ UINT32 ps2op_ = PCD;		\
 		PC += t.w.l;					\
+		PS2_IDLE_CHK(ps2op_) }			\
 		change_pc(PC);	/* TS 971002 */ \
 	}									\
 }
@@ -411,11 +468,12 @@ static void konami_set_context(void *src)
 /****************************************************************************/
 void konami_init(int (*irqcallback)(int))
 {
-	konami.irq_callback = irqcallback;
+	konami_g.irq_callback = irqcallback;
 }
 
 void konamiReset()
 {
+	KScope ks;
 #if defined FBA_DEBUG
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiReset called without init\n"));
 #endif
@@ -431,7 +489,7 @@ void konamiReset()
 	CC |= CC_II;        /* IRQ disabled */
 	CC |= CC_IF;        /* FIRQ disabled */
 
-	PCD = RM16(0xfffe);
+	PC = RM16(0xfffe);
 	change_pc(PC);    /* TS 971002 */
 }
 
@@ -447,11 +505,12 @@ static void konami_exit(void)
  ****************************************************************************/
 void konami_set_irq_hold(INT32 irq)
 {
-	konami.hold_irq = 1 << irq;
+	konami_g.hold_irq = 1 << irq;
 }
 
 void konami_set_irq_line(int irqline, int state)
 {
+	KScope ks;
 #if defined FBA_DEBUG
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konami_set_irq_line called without init\n"));
 #endif
@@ -476,7 +535,7 @@ void konami_set_irq_line(int irqline, int state)
 		else
 		{
 			CC |= CC_E; 				/* save entire state */
-			PUSHWORD(pPC);
+			PUSHPC;
 			PUSHWORD(pU);
 			PUSHWORD(pY);
 			PUSHWORD(pX);
@@ -487,7 +546,7 @@ void konami_set_irq_line(int irqline, int state)
 			konami.extra_cycles += 19;	/* subtract +19 cycles next time */
 		}
 		CC |= CC_IF | CC_II;			/* inhibit FIRQ and IRQ */
-		PCD = RM16(0xfffc);
+		PC = RM16(0xfffc);
 		change_pc(PC);					/* TS 971002 */
 	}
 	else if (irqline < 2)
@@ -506,8 +565,48 @@ void konami_set_irq_line(int irqline, int state)
 #include "konamops.c"
 
 /* execute instructions on this CPU until icount expires */
+#include "ps2prof.h"
+static int konamiRunReal(int cycles);
 int konamiRun(int cycles)
 {
+	PROF_BEGIN(t);
+	int r = konamiRunReal(cycles);
+	PROF_END(8, t);
+	return r;
+}
+
+/* PS2: bucle principal. Cada instruccion termina leyendo la siguiente y saltando
+   directamente a ella: sin llamadas a funcion ni vuelta a un bucle comun. */
+#ifdef KHIST
+unsigned int khist[65536], kop[4][256];
+#define KH khist[PCD]++;
+#define KH2 kop[0][ireg]++;
+#else
+#define KH
+#define KH2
+#endif
+#define KDISPATCH() do { KH ireg = ROP(PCD); PC++; KH2 goto *tm[ireg]; } while (0)
+#define KNEXT(c) do { konami_ICount -= (c); if (konami_ICount <= 0) return; KDISPATCH(); } while (0)
+static __attribute__((noinline)) void konami_exec(void)
+{
+	UINT32 ireg;
+#include "konamirun.inc"
+postbyte:
+	int pb = konami_postbyte();
+#ifdef KHIST
+	kop[pb + 1][ireg]++;
+#endif
+	switch (pb) {
+		case 0: goto *tIdx[ireg];
+		case 1: goto *tDir[ireg];
+		default: goto *tExt[ireg];
+	}
+}
+
+static int konamiRunReal(int cycles)
+{
+	KScope ks;
+	PS2IdleEnter(&ps2idle);	/* una sola CPU Konami por maquina */
 #if defined FBA_DEBUG
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiRun called without init\n"));
 #endif
@@ -522,18 +621,7 @@ int konamiRun(int cycles)
 	}
 	else
 	{
-		do
-		{
-			pPPC = pPC;
-
-			konami.ireg = ROP(PCD);
-			PC++;
-
-			(*konami_main[konami.ireg])();
-
-			konami_ICount -= cycles1[konami.ireg];
-
-		} while( konami_ICount > 0 );
+		konami_exec();	/* siempre ejecuta al menos una, como el bucle original */
 
 		konami_ICount -= konami.extra_cycles;
 		konami.extra_cycles = 0;
@@ -553,7 +641,7 @@ int konamiCpuScan(int nAction)
 		struct BurnArea ba;
 
 		memset(&ba, 0, sizeof(ba));
-		ba.Data	  = (unsigned char*)&konami;
+		ba.Data	  = (unsigned char*)&konami_g;
 		ba.nLen	  = STRUCT_SIZE_HELPER(konami_Regs, hold_irq);
 		ba.szName = "KonamiCPU Registers";
 		BurnAcb(&ba);
@@ -570,7 +658,7 @@ void konamiSetlinesCallback(void  (*setlines_callback)(int lines))
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiSetlinesCallback called without init\n"));
 #endif
 
-	konami.setlines_callback = setlines_callback;
+	konami_g.setlines_callback = setlines_callback;
 }
 
 int konamiTotalCycles()
@@ -579,7 +667,7 @@ int konamiTotalCycles()
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiTotalCycles called without init\n"));
 #endif
 
-	return konami.nTotalCycles;
+	return konami_g.nTotalCycles;
 }
 
 void konamiNewFrame()
@@ -588,5 +676,5 @@ void konamiNewFrame()
 	if (!DebugCPU_KonamiInitted) bprintf(PRINT_ERROR, _T("konamiNewFrame called without init\n"));
 #endif
 
-	konami.nTotalCycles = 0;
+	konami_g.nTotalCycles = 0;
 }

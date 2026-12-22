@@ -209,8 +209,10 @@ H6280_INLINE void WRMEM(offs_t addr, UINT8 data) {
 		tmp = RDOPARG();										\
 		PCW++;													\
 		EAW = PCW + (signed char)tmp;							\
+		{ UINT32 ps2op_ = PCD;									\
 		PCD = EAD;												\
 		CHANGE_PC;												\
+		PS2_IDLE_CHK(ps2op_) }									\
 	}															\
 	else														\
 	{															\
@@ -771,8 +773,10 @@ H6280_INLINE void WRMEM(offs_t addr, UINT8 data) {
  ***************************************************************/
 #define JMP 													\
 	CLEAR_T;													\
+	{ UINT32 ps2op_ = PCD;										\
 	PCD = EAD;													\
-	CHANGE_PC
+	CHANGE_PC;													\
+	PS2_IDLE_CHK(ps2op_) }
 
 /* 6280 ********************************************************
  *  JSR Jump to subroutine

@@ -5,6 +5,9 @@
 
 #include "tiles_generic.h"
 #include "konamiic.h"
+#if defined(BUILD_PS2)
+#include "ps2_gslist.h"
+#endif
 
 #define K053247_CUSTOMSHADOW	0x20000000
 #define K053247_SHDSHIFT		20
@@ -87,6 +90,9 @@ void K053247Init(UINT8 *gfxrom, UINT8 *gfxromexp, INT32 gfxlen, void (*Callback)
 	KonamiIC_K053247InUse = 1;
 
 	nBpp = 4;
+#if defined(BUILD_PS2)
+	KonamiGsTryAuto();
+#endif
 }
 
 void K053247SetBpp(INT32 bpp)
@@ -310,8 +316,16 @@ void K053247SpritesRender()
 		}
 	}
 
-	for (INT32 i = count; i >= 0; i--)
+#if defined(BUILD_PS2)
+	// lista para el GS: de atras adelante (el dibujo normal pinta primero los de
+	// delante y marca los pixeles ocupados), con la profundidad de su mascara
+	INT32 listing = PS2GsListing();
+#else
+	INT32 listing = 0;
+#endif
+	for (INT32 ii = 0; ii <= count; ii++)
 	{
+		INT32 i = listing ? ii : count - ii;
 		offs = sortedlist[i];
 
 		code = BURN_ENDIAN_SWAP_INT16(SprRam[offs+1]);
@@ -498,6 +512,27 @@ void K053247SpritesRender()
 
 				c &= K053246MaskExp;
 
+#if defined(BUILD_PS2)
+				if (listing) {
+					nPS2GsCurZ = pPS2GsSpriteZ ? pPS2GsSpriteZ(primask) : 255;
+					nPS2GsCurZFlags = PS2GS_ZTEST;
+					for (INT32 pass = (mirrory && h == 1) ? 0 : 1; pass < 2; pass++) {
+						INT32 fl = (fx ? PS2GS_FLIPX : 0) | (((pass == 0) ? !fy : fy) ? PS2GS_FLIPY : 0);
+						if (wtable == stable) {
+							PS2GsAdd(1, c, color, sx, sy, zw, zh, fl | PS2GS_VAR_SHADOW);
+						} else if (shadow) {
+							// el color de sombra oscurece lo de debajo; el realce (highlight)
+							// aclararia, y el GS solo sabe oscurecer: ese color se omite
+							PS2GsAdd(1, c, color, sx, sy, zw, zh, fl | PS2GS_VAR_NOSHADOW);
+							if (!highlight) PS2GsAdd(1, c, color, sx, sy, zw, zh, fl | PS2GS_VAR_SHADOW);
+						} else {
+							PS2GsAdd(1, c, color, sx, sy, zw, zh, fl | PS2GS_VAR_NORMAL);
+						}
+					}
+					continue;
+				}
+#endif
+
 				if (shadow || wtable == stable) {
 					if (mirrory && h == 1)
 						konami_render_zoom_shadow_tile(gfxbase, c, nBpp, color, sx, sy, fx, !fy, 16, 16, zw << 12, zh << 12, primask, highlight);
@@ -526,6 +561,16 @@ void K053247SpritesRender()
 	} // end of sprite-list loop
 #undef NUM_SPRITES
 }
+
+#if defined(BUILD_PS2)
+// el GS solo admite graficos de 16 colores (nBpp 4); devuelve 0 si no se puede
+INT32 K053247PS2GsBank()
+{
+	if (nBpp != 4) return 0;
+	PS2GsSetBank(1, K053246GfxExp, 16, 16, K053246MaskExp + 1);
+	return 1;
+}
+#endif
 
 static inline UINT32 alpha_blend_r32(UINT32 d, UINT32 s, UINT32 p)
 {

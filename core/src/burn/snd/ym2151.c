@@ -5,6 +5,7 @@
 *
 ******************************************************************************/
 
+#include <malloc.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -53,55 +54,47 @@ typedef double YMTIM_T;
 
 /* struct describing a single operator */
 typedef struct{
+	/* PS2: lo que se toca en CADA muestra va junto en los primeros 64 bytes (una
+	   linea de cache por operador en vez de dos); lo demas, en los otros 64. */
 	UINT32		phase;					/* accumulated operator phase */
 	UINT32		freq;					/* operator frequency count */
-	INT32		dt1;					/* current DT1 (detune 1 phase inc/decrement) value */
-	UINT32		mul;					/* frequency count multiply */
-	UINT32		dt1_i;					/* DT1 index * 32 */
-	UINT32		dt2;					/* current DT2 (detune 2) value */
-
 	signed int *connect;				/* operator output 'direction' */
-
-	/* only M1 (operator 0) is filled with this data: */
 	signed int *mem_connect;			/* where to put the delayed sample (MEM) */
 	INT32		mem_value;				/* delayed sample (MEM) value */
-
-	/* channel specific data; note: each operator number 0 contains channel specific data */
-	UINT32		fb_shift;				/* feedback shift value for operators 0 in each channel */
 	INT32		fb_out_curr;			/* operator feedback value (used only by operators 0) */
 	INT32		fb_out_prev;			/* previous feedback value (used only by operators 0) */
-	UINT32		kc;						/* channel KC (copied to all operators) */
-	UINT32		kc_i;					/* just for speedup */
-	UINT32		pms;					/* channel PMS */
-	UINT32		ams;					/* channel AMS */
-	/* end of channel specific data */
-
 	UINT32		AMmask;					/* LFO Amplitude Modulation enable mask */
-	UINT32		state;					/* Envelope state: 4-attack(AR) 3-decay(D1R) 2-sustain(D2R) 1-release(RR) 0-off */
-	UINT8		eg_sh_ar;				/*  (attack state) */
-	UINT8		eg_sel_ar;				/*  (attack state) */
 	UINT32		tl;						/* Total attenuation Level */
 	INT32		volume;					/* current envelope attenuation level */
+	UINT32		d1l;					/* envelope switches to sustain state after reaching this level */
+	UINT32		pms;					/* channel PMS */
+	UINT32		ams;					/* channel AMS */
+	UINT8		eg_sh_ar;				/*  (attack state) */
+	UINT8		eg_sel_ar;				/*  (attack state) */
 	UINT8		eg_sh_d1r;				/*  (decay state) */
 	UINT8		eg_sel_d1r;				/*  (decay state) */
-	UINT32		d1l;					/* envelope switches to sustain state after reaching this level */
 	UINT8		eg_sh_d2r;				/*  (sustain state) */
 	UINT8		eg_sel_d2r;				/*  (sustain state) */
 	UINT8		eg_sh_rr;				/*  (release state) */
 	UINT8		eg_sel_rr;				/*  (release state) */
+	UINT8		state;					/* Envelope state: 4-attack(AR) 3-decay(D1R) 2-sustain(D2R) 1-release(RR) 0-off */
+	UINT8		fb_shift;				/* feedback shift value for operators 0 in each channel */
 
+	/* a partir de aqui, solo al escribir registros */
+	INT32		dt1;					/* current DT1 (detune 1 phase inc/decrement) value */
+	UINT32		mul;					/* frequency count multiply */
+	UINT32		dt1_i;					/* DT1 index * 32 */
+	UINT32		dt2;					/* current DT2 (detune 2) value */
+	UINT32		kc;						/* channel KC (copied to all operators) */
+	UINT32		kc_i;					/* just for speedup */
 	UINT32		key;					/* 0=last key was KEY OFF, 1=last key was KEY ON */
-
 	UINT32		ks;						/* key scale    */
 	UINT32		ar;						/* attack rate  */
 	UINT32		d1r;					/* decay rate   */
 	UINT32		d2r;					/* sustain rate */
 	UINT32		rr;						/* release rate */
-
-	UINT32		reserved0;				/**/
-	UINT32		reserved1;				/**/
-
-} YM2151Operator;
+	UINT32		reserved0, reserved1;
+} __attribute__((aligned(64))) YM2151Operator;
 
 
 typedef struct
@@ -1414,8 +1407,13 @@ static void cymfile_callback (int n)
 #endif
 
 
+/* PS2: la lectura del estado no cambia mientras la CPU se ejecuta (los
+   temporizadores avanzan al generar el sonido, entre trozos de ejecucion):
+   el salto de esperas puede tratar un bucle que solo lee esto como espera */
+int ps2_hwread_stable = 0;
 int YM2151ReadStatus( int n )
 {
+	ps2_hwread_stable = 1;
 	return YMPSG[n].status;
 }
 
@@ -1720,7 +1718,7 @@ int YM2151Init(int num, int clock, int rate, void (*timer_cb)(INT32, double))
 
 	YMNumChips = num;
 
-	YMPSG = (YM2151 *)malloc(sizeof(YM2151) * YMNumChips);
+	YMPSG = (YM2151 *)memalign(64, sizeof(YM2151) * YMNumChips);
 	if (YMPSG == NULL)
 		return 1;
 
@@ -2601,6 +2599,372 @@ INLINE signed int acc_calc(signed int value)
 #endif
 
 
+/* ------------------------------------------------------------------------
+   PS2: generacion por bloques. El bucle original recorre los 32 operadores y
+   las 8 voces en CADA muestra, y eso vacia la cache del EE. Aqui se calculan
+   primero los contadores globales de todo el bloque (envolvente, LFO, ruido,
+   temporizador A) y despues cada voz entera de una vez. El resultado es el
+   mismo bit a bit. Con CSM se usa el bucle original.                        */
+#define YMB 64
+/* mascara mas pequena de los operadores activos: las mascaras son 2^n - 1, asi
+   que si el contador no casa con la menor no casa con ninguna (~0: ninguno activo) */
+INLINE UINT32 ymb_egmask(YM2151Operator *op)
+{
+	UINT32 m = ~0; INT32 n;
+	for (n = 0; n < 4; n++, op++) {
+		UINT32 sh;
+		switch (op->state) {
+		case EG_ATT: sh = op->eg_sh_ar; break;
+		case EG_DEC: sh = op->eg_sh_d1r; break;
+		case EG_SUS: sh = op->eg_sh_d2r; break;
+		case EG_REL: sh = op->eg_sh_rr; break;
+		default: continue;
+		}
+		sh = (1 << sh) - 1;
+		if (sh < m) m = sh;
+	}
+	return m;
+}
+
+INLINE void ymb_eg(YM2151Operator *op, UINT32 cnt)
+{
+	INT32 n = 4;
+	do {
+		switch (op->state) {
+		case EG_ATT:
+			if (!(cnt & ((1 << op->eg_sh_ar) - 1))) {
+				op->volume += (~op->volume * (eg_inc[op->eg_sel_ar + ((cnt >> op->eg_sh_ar) & 7)])) >> 4;
+				if (op->volume <= MIN_ATT_INDEX) { op->volume = MIN_ATT_INDEX; op->state = EG_DEC; }
+			}
+			break;
+		case EG_DEC:
+			if (!(cnt & ((1 << op->eg_sh_d1r) - 1))) {
+				op->volume += eg_inc[op->eg_sel_d1r + ((cnt >> op->eg_sh_d1r) & 7)];
+				if (op->volume >= op->d1l) op->state = EG_SUS;
+			}
+			break;
+		case EG_SUS:
+			if (!(cnt & ((1 << op->eg_sh_d2r) - 1))) {
+				op->volume += eg_inc[op->eg_sel_d2r + ((cnt >> op->eg_sh_d2r) & 7)];
+				if (op->volume >= MAX_ATT_INDEX) { op->volume = MAX_ATT_INDEX; op->state = EG_OFF; }
+			}
+			break;
+		case EG_REL:
+			if (!(cnt & ((1 << op->eg_sh_rr) - 1))) {
+				op->volume += eg_inc[op->eg_sel_rr + ((cnt >> op->eg_sh_rr) & 7)];
+				if (op->volume >= MAX_ATT_INDEX) { op->volume = MAX_ATT_INDEX; op->state = EG_OFF; }
+			}
+			break;
+		}
+		op++;
+	} while (--n);
+}
+
+INLINE INT32 ymb_op(UINT32 phase, UINT32 env, INT32 pm)
+{
+	UINT32 p = (env << 3) + sin_tab[(((INT32)((phase & ~FREQ_MASK) + (UINT32)pm)) >> FREQ_SH) & SIN_MASK];
+	return (p >= TL_TAB_LEN) ? 0 : tl_tab[p];
+}
+
+static UINT8  ymb_egn[YMB];			/* pasos de envolvente en cada muestra */
+static UINT8  ymb_nz[YMB];			/* bit de ruido en cada muestra */
+static INT32  ymb_lfa[YMB], ymb_lfp[YMB];
+static INT32  ymb_l[YMB], ymb_r[YMB];
+
+static void ymb_channel(INT32 chan, INT32 length, UINT32 cnt)
+{
+	YM2151Operator *op = &PSG->oper[chan * 4];
+	INT32 v[5];							/* m2, c1, c2, mem, salida */
+	INT32 *pc[3], *pm;
+	signed int *g[4];
+	INT32 k, i;
+	UINT32 ph0 = op[0].phase, ph1 = op[1].phase, ph2 = op[2].phase, ph3 = op[3].phase;
+	UINT32 f0 = op[0].freq, f1 = op[1].freq, f2 = op[2].freq, f3 = op[3].freq;
+	INT32 fbc = op->fb_out_curr, fbp = op->fb_out_prev, memv = op->mem_value;
+	const INT32 fbs = op->fb_shift;
+	const UINT32 panl = PSG->pan[chan * 2], panr = PSG->pan[chan * 2 + 1];
+	const INT32 noise = (chan == 7) && (PSG->noise & 0x80);
+	const UINT32 pms = op->pms, ams = op->ams;
+	INT32 last_ind = 0;
+	UINT32 egm = ymb_egmask(op);
+	UINT32 t0 = op[0].tl + (UINT32)op[0].volume, t1 = op[1].tl + (UINT32)op[1].volume;
+	UINT32 t2 = op[2].tl + (UINT32)op[2].volume, t3 = op[3].tl + (UINT32)op[3].volume;
+
+	g[0] = op[0].connect; g[1] = op[1].connect; g[2] = op[2].connect; g[3] = op[0].mem_connect;
+	for (k = 0; k < 4; k++) {
+		INT32 *d = g[k] == &m2 ? &v[0] : g[k] == &c1 ? &v[1] : g[k] == &c2 ? &v[2] : g[k] == &mem ? &v[3] : g[k] ? &v[4] : NULL;
+		if (k < 3) pc[k] = d; else pm = d;
+	}
+
+	for (i = 0; i < length; i++)
+	{
+		UINT32 env, AM;
+		INT32 n = ymb_egn[i];
+		while (n) {
+			cnt++; n--;
+			if (cnt & egm) continue;
+			if (egm == (UINT32)~0) continue;
+			ymb_eg(op, cnt);
+			egm = ymb_egmask(op);
+			t0 = op[0].tl + (UINT32)op[0].volume; t1 = op[1].tl + (UINT32)op[1].volume;
+			t2 = op[2].tl + (UINT32)op[2].volume; t3 = op[3].tl + (UINT32)op[3].volume;
+		}
+
+		v[0] = v[1] = v[2] = v[3] = v[4] = 0;
+		*pm = memv;
+		AM = ams ? ((UINT32)ymb_lfa[i] << (ams - 1)) : 0;
+
+		{
+			INT32 out = fbp + fbc;
+			fbp = fbc;
+			if (!pc[0]) v[3] = v[1] = v[2] = fbp; else *pc[0] = fbp;
+			fbc = 0;
+			env = t0; if (ams) env += AM & op[0].AMmask;
+			if (env < ENV_QUIET) fbc = ymb_op(ph0, env, fbs ? (out << fbs) : 0);
+		}
+		env = t1; if (ams) env += AM & op[1].AMmask;
+		if (env < ENV_QUIET) *pc[1] += ymb_op(ph1, env, v[0] << 15);
+		env = t2; if (ams) env += AM & op[2].AMmask;
+		if (env < ENV_QUIET) *pc[2] += ymb_op(ph2, env, v[1] << 15);
+		env = t3; if (ams) env += AM & op[3].AMmask;
+		if (noise) {
+			UINT32 no = 0;
+			if (env < 0x3ff) no = (env ^ 0x3ff) * 2;
+			v[4] += ymb_nz[i] ? no : -no;
+		} else if (env < ENV_QUIET) v[4] += ymb_op(ph3, env, v[2] << 15);
+		memv = v[3];
+
+		ymb_l[i] += v[4] & panl;
+		ymb_r[i] += v[4] & panr;
+
+		if (pms) {
+			INT32 ind = ymb_lfp[i];
+			if (pms < 6) ind >>= (6 - pms); else ind <<= (pms - 5);
+			if (ind != last_ind) {
+				last_ind = ind;
+				if (ind) {
+					const UINT32 *fr = &PSG->freq[op->kc_i + ind];
+					f0 = ((fr[op[0].dt2] + op[0].dt1) * op[0].mul) >> 1;
+					f1 = ((fr[op[1].dt2] + op[1].dt1) * op[1].mul) >> 1;
+					f2 = ((fr[op[2].dt2] + op[2].dt1) * op[2].mul) >> 1;
+					f3 = ((fr[op[3].dt2] + op[3].dt1) * op[3].mul) >> 1;
+				} else { f0 = op[0].freq; f1 = op[1].freq; f2 = op[2].freq; f3 = op[3].freq; }
+			}
+		}
+		ph0 += f0; ph1 += f1; ph2 += f2; ph3 += f3;
+	}
+	op[0].phase = ph0; op[1].phase = ph1; op[2].phase = ph2; op[3].phase = ph3;
+	op->fb_out_curr = fbc; op->fb_out_prev = fbp; op->mem_value = memv;
+}
+
+/* Un paso de envolvente de una voz: actualiza los 4 operadores y deja calculados
+   sus niveles y la mascara del proximo paso que puede hacer algo */
+typedef struct { UINT32 t[4], egm; } YMBEnv;
+static __attribute__((noinline)) void ymb_tick(YM2151Operator *op, UINT32 cnt, YMBEnv *e)
+{
+	INT32 k; UINT32 m = ~0;
+	for (k = 0; k < 4; k++, op++) {
+		UINT32 st = op->state, sh;
+		if (st) {
+			if (st == EG_ATT) sh = op->eg_sh_ar; else if (st == EG_DEC) sh = op->eg_sh_d1r; else if (st == EG_SUS) sh = op->eg_sh_d2r; else sh = op->eg_sh_rr;
+			sh = (1 << sh) - 1;
+			if (!(cnt & sh)) {
+				INT32 v = op->volume;
+				if (st == EG_ATT) {
+					v += (~v * (eg_inc[op->eg_sel_ar + ((cnt >> op->eg_sh_ar) & 7)])) >> 4;
+					if (v <= MIN_ATT_INDEX) { v = MIN_ATT_INDEX; op->state = EG_DEC; sh = (1 << op->eg_sh_d1r) - 1; }
+				} else if (st == EG_DEC) {
+					v += eg_inc[op->eg_sel_d1r + ((cnt >> op->eg_sh_d1r) & 7)];
+					if (v >= op->d1l) { op->state = EG_SUS; sh = (1 << op->eg_sh_d2r) - 1; }
+				} else {
+					if (st == EG_SUS) v += eg_inc[op->eg_sel_d2r + ((cnt >> op->eg_sh_d2r) & 7)];
+					else v += eg_inc[op->eg_sel_rr + ((cnt >> op->eg_sh_rr) & 7)];
+					if (v >= MAX_ATT_INDEX) { v = MAX_ATT_INDEX; op->state = EG_OFF; sh = ~0; }
+				}
+				op->volume = v;
+			}
+			if (sh < m) m = sh;
+		}
+		e->t[k] = op->tl + (UINT32)op->volume;
+	}
+	e->egm = m;
+}
+
+/* fase en 16.16 + modulacion (en medios pasos): mismo valor que op_calc */
+#define YMB_OP(d, ph, env, pm) do { \
+	UINT32 p_ = *(const UINT16*)((const UINT8*)stab + ((((ph) >> FREQ_SH) + (pm)) & SIN_MASK) * 2) + ((env) << 3); \
+	if (p_ < TL_TAB_LEN) d += ttab[p_]; } while (0)
+
+/* Una voz entera sin ruido. 'alg' (algoritmo) y 'lfo' son constantes al incrustarla:
+   salen 16 bucles rectos, sin punteros a los destinos. */
+static inline __attribute__((always_inline)) void ymb_voice(YM2151Operator *op, INT32 length, UINT32 cnt, UINT32 panl, UINT32 panr, const int alg, const int lfo)
+{
+	YMBEnv e;
+	const INT16 *ttab = tl_tab; const UINT16 *stab = sin_tab;
+	UINT32 ph0 = op[0].phase, ph1 = op[1].phase, ph2 = op[2].phase, ph3 = op[3].phase;
+	UINT32 f0 = op[0].freq, f1 = op[1].freq, f2 = op[2].freq, f3 = op[3].freq;
+	INT32 fbc = op->fb_out_curr, fbp = op->fb_out_prev, memv = op->mem_value;
+	const INT32 fbs = op->fb_shift;
+	UINT32 t0, t1, t2, t3, egm;
+	INT32 i, last_ind = 0;
+
+	__asm__("" : "+r"(ttab)); __asm__("" : "+r"(stab));
+	t0 = op[0].tl + (UINT32)op[0].volume; t1 = op[1].tl + (UINT32)op[1].volume;
+	t2 = op[2].tl + (UINT32)op[2].volume; t3 = op[3].tl + (UINT32)op[3].volume;
+	egm = ymb_egmask(op);
+
+	for (i = 0; i < length; i++)
+	{
+		INT32 n = ymb_egn[i], c1v = 0, c2v = 0, m2v = 0, outv = 0, memn = 0;
+		UINT32 e0, e1, e2, e3;
+		while (n) {
+			cnt++; n--;
+			if ((cnt & egm) || egm == (UINT32)~0) continue;
+			ymb_tick(op, cnt, &e);
+			t0 = e.t[0]; t1 = e.t[1]; t2 = e.t[2]; t3 = e.t[3]; egm = e.egm;
+		}
+		e0 = t0; e1 = t1; e2 = t2; e3 = t3;
+		if (lfo && op->ams) {
+			UINT32 AM = (UINT32)ymb_lfa[i] << (op->ams - 1);
+			e0 += AM & op[0].AMmask; e1 += AM & op[1].AMmask; e2 += AM & op[2].AMmask; e3 += AM & op[3].AMmask;
+		}
+
+		{	/* M1 con realimentacion */
+			INT32 o = fbp + fbc;
+			fbp = fbc; fbc = 0;
+			if (e0 < ENV_QUIET) YMB_OP(fbc, ph0, e0, fbs ? ((o << fbs) >> FREQ_SH) : 0);
+		}
+		/* de donde sale la modulacion de cada operador en este algoritmo */
+		if (alg <= 2 || alg == 5) m2v = memv;
+		if (alg == 0 || (alg >= 3 && alg <= 6)) c1v = fbp;
+		if (alg == 2 || alg == 5) c2v = fbp;
+		if (alg == 3) c2v = memv;
+		if (alg == 1 || alg == 5) memn = fbp;
+		if (alg == 4 || alg == 6 || alg == 7) memn = memv;
+		if (alg == 7) outv = fbp;
+
+		if (e1 < ENV_QUIET) { if (alg <= 4) YMB_OP(c2v, ph1, e1, (m2v << 15) >> FREQ_SH); else YMB_OP(outv, ph1, e1, (m2v << 15) >> FREQ_SH); }
+		if (e2 < ENV_QUIET) { if (alg <= 3) YMB_OP(memn, ph2, e2, (c1v << 15) >> FREQ_SH); else YMB_OP(outv, ph2, e2, (c1v << 15) >> FREQ_SH); }
+		if (e3 < ENV_QUIET) YMB_OP(outv, ph3, e3, (c2v << 15) >> FREQ_SH);
+		memv = memn;
+
+		ymb_l[i] += outv & panl;
+		ymb_r[i] += outv & panr;
+
+		if (lfo && op->pms) {
+			UINT32 pms = op->pms; INT32 ind = ymb_lfp[i];
+			if (pms < 6) ind >>= (6 - pms); else ind <<= (pms - 5);
+			if (ind != last_ind) {
+				last_ind = ind;
+				if (ind) {
+					const UINT32 *fr = &PSG->freq[op->kc_i + ind];
+					f0 = ((fr[op[0].dt2] + op[0].dt1) * op[0].mul) >> 1;
+					f1 = ((fr[op[1].dt2] + op[1].dt1) * op[1].mul) >> 1;
+					f2 = ((fr[op[2].dt2] + op[2].dt1) * op[2].mul) >> 1;
+					f3 = ((fr[op[3].dt2] + op[3].dt1) * op[3].mul) >> 1;
+				} else { f0 = op[0].freq; f1 = op[1].freq; f2 = op[2].freq; f3 = op[3].freq; }
+			}
+		}
+		ph0 += f0; ph1 += f1; ph2 += f2; ph3 += f3;
+	}
+	op[0].phase = ph0; op[1].phase = ph1; op[2].phase = ph2; op[3].phase = ph3;
+	op->fb_out_curr = fbc; op->fb_out_prev = fbp; op->mem_value = memv;
+}
+#define YMB_FN(a) \
+static __attribute__((noinline)) void ymb_v##a(YM2151Operator *op, INT32 n, UINT32 c, UINT32 l, UINT32 r) { ymb_voice(op, n, c, l, r, a, 0); } \
+static __attribute__((noinline)) void ymb_w##a(YM2151Operator *op, INT32 n, UINT32 c, UINT32 l, UINT32 r) { ymb_voice(op, n, c, l, r, a, 1); }
+YMB_FN(0) YMB_FN(1) YMB_FN(2) YMB_FN(3) YMB_FN(4) YMB_FN(5) YMB_FN(6) YMB_FN(7)
+typedef void (*ymb_fn)(YM2151Operator*, INT32, UINT32, UINT32, UINT32);
+static const ymb_fn ymb_tab[2][8] = { { ymb_v0, ymb_v1, ymb_v2, ymb_v3, ymb_v4, ymb_v5, ymb_v6, ymb_v7 }, { ymb_w0, ymb_w1, ymb_w2, ymb_w3, ymb_w4, ymb_w5, ymb_w6, ymb_w7 } };
+
+INLINE void ymb_lfo(void)		/* onda del LFO para la fase actual (igual que en advance) */
+{
+	INT32 a, p, i = PSG->lfo_phase;
+	switch (PSG->lfo_wsel) {
+	case 0: a = 255 - i; p = (i < 128) ? i : i - 255; break;
+	case 1: if (i < 128) { a = 255; p = 128; } else { a = 0; p = -128; } break;
+	case 2:
+		a = (i < 128) ? 255 - (i * 2) : (i * 2) - 256;
+		p = (i < 64) ? i * 2 : (i < 128) ? 255 - i * 2 : (i < 192) ? 256 - i * 2 : i * 2 - 511;
+		break;
+	default: a = lfo_noise_waveform[i]; p = a - 128; break;
+	}
+	PSG->lfa = a * PSG->amd / 128;
+	PSG->lfp = p * PSG->pmd / 128;
+}
+
+static void ymb_block(SAMP *bufL, SAMP *bufR, INT32 length)
+{
+	INT32 i, c;
+	UINT32 cnt0 = PSG->eg_cnt, lfph = ~0;
+	const INT32 noise = PSG->noise & 0x80;
+
+	for (i = 0; i < length; i++) {
+		INT32 n = 0;
+		PSG->eg_timer += PSG->eg_timer_add;
+		while (PSG->eg_timer >= PSG->eg_timer_overflow) { PSG->eg_timer -= PSG->eg_timer_overflow; n++; }
+		ymb_egn[i] = n; PSG->eg_cnt += n;
+		ymb_lfa[i] = PSG->lfa;
+
+		if (PSG->UseBurnTimer == 0 && PSG->tim_A) {
+			PSG->tim_A_val -= (1 << TIMER_SH);
+			if (PSG->tim_A_val <= 0) {
+				PSG->tim_A_val += PSG->tim_A_tab[PSG->timer_A_index];
+				if (PSG->irq_enable & 0x04) {
+					int oldstate = PSG->status & 3;
+					PSG->status |= 1;
+					if ((!oldstate) && (PSG->irqhandler)) (*PSG->irqhandler)(1);
+				}
+			}
+		}
+
+		if (PSG->test & 2) PSG->lfo_phase = 0;
+		else {
+			PSG->lfo_timer += PSG->lfo_timer_add;
+			if (PSG->lfo_timer >= PSG->lfo_overflow) {
+				PSG->lfo_timer   -= PSG->lfo_overflow;
+				PSG->lfo_counter += PSG->lfo_counter_add;
+				PSG->lfo_phase   += (PSG->lfo_counter >> 4);
+				PSG->lfo_phase   &= 255;
+				PSG->lfo_counter &= 15;
+			}
+		}
+		if (PSG->lfo_phase != lfph) { lfph = PSG->lfo_phase; ymb_lfo(); }
+		ymb_lfp[i] = PSG->lfp;
+
+		if (noise) ymb_nz[i] = (PSG->noise_rng & 0x10000) ? 1 : 0;
+		PSG->noise_p += PSG->noise_f;
+		n = PSG->noise_p >> 16;
+		PSG->noise_p &= 0xffff;
+		while (n) {
+			UINT32 j = ((PSG->noise_rng ^ (PSG->noise_rng >> 3)) & 1) ^ 1;
+			PSG->noise_rng = (j << 16) | (PSG->noise_rng >> 1);
+			n--;
+		}
+		ymb_l[i] = 0; ymb_r[i] = 0;
+	}
+
+	for (c = 0; c < 8; c++) {
+		if (chan_busy(c)) {
+			YM2151Operator *op = &PSG->oper[c * 4];
+			if (c == 7 && noise) ymb_channel(c, length, cnt0);
+			else ymb_tab[(op->ams | op->pms) ? 1 : 0][PSG->connect[c] & 7](op, length, cnt0, PSG->pan[c * 2], PSG->pan[c * 2 + 1]);
+		}
+		else {
+			YM2151Operator *op = &PSG->oper[c * 4];	/* en silencio: solo avanza la fase */
+			op[0].phase += op[0].freq * length; op[1].phase += op[1].freq * length;
+			op[2].phase += op[2].freq * length; op[3].phase += op[3].freq * length;
+		}
+	}
+
+	for (i = 0; i < length; i++) {
+		INT32 l = ymb_l[i] >> FINAL_SH, r = ymb_r[i] >> FINAL_SH;
+		if (l > MAXOUT) l = MAXOUT; else if (l < MINOUT) l = MINOUT;
+		if (r > MAXOUT) r = MAXOUT; else if (r < MINOUT) r = MINOUT;
+		bufL[i] = (SAMP)l; bufR[i] = (SAMP)r;
+	}
+}
+
 /*	Generate samples for one of the YM2151's
 *
 *	'num' is the number of virtual YM2151
@@ -2641,6 +3005,11 @@ void YM2151UpdateOne(int num, INT16 **buffers, int length)
 		}
 	}
 //#endif
+
+	if (!PSG->csm_req && !(PSG->irq_enable & 0x80)) {
+		for (i = 0; i < length; i += YMB) ymb_block((SAMP*)bufL + i, (SAMP*)bufR + i, (length - i) > YMB ? YMB : (length - i));
+		return;
+	}
 
 	for (i=0; i<length; i++)
 	{

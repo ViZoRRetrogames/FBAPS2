@@ -1,4 +1,5 @@
 // FBAlpha YM-2151 sound core interface
+#include "ps2prof.h"
 #include "burnint.h"
 #include "burn_ym2151.h"
 
@@ -120,8 +121,21 @@ static void YM2151RenderNormal(INT16* pSoundBuf, INT32 nSegmentLength)
 	pYM2151Buffer[0] = pBuffer;
 	pYM2151Buffer[1] = pBuffer + nSegmentLength;
 
-	YM2151UpdateOne(0, pYM2151Buffer, nSegmentLength);
-	
+	{ PROF_BEGIN(t); YM2151UpdateOne(0, pYM2151Buffer, nSegmentLength); PROF_END(9, t); }
+
+	/* PS2: rutas normales, sin preguntar por ellas en cada muestra */
+	{
+		INT32 d1 = YM2151RouteDirs[BURN_SND_YM2151_YM2151_ROUTE_1] & 3, d2 = YM2151RouteDirs[BURN_SND_YM2151_YM2151_ROUTE_2] & 3;
+		if (d1 == BURN_SND_ROUTE_LEFT && d2 == BURN_SND_ROUTE_RIGHT) {
+			const INT16 *a = pYM2151Buffer[0], *b = pYM2151Buffer[1];
+			const float va = YM2151Volumes[BURN_SND_YM2151_YM2151_ROUTE_1], vb = YM2151Volumes[BURN_SND_YM2151_YM2151_ROUTE_2];
+			if (va == 1.0f && vb == 1.0f) {
+				for (INT32 n = 0; n < nSegmentLength; n++) { pSoundBuf[(n << 1) + 0] = a[n]; pSoundBuf[(n << 1) + 1] = b[n]; }
+				return;
+			}
+		}
+	}
+
 	for (INT32 n = 0; n < nSegmentLength; n++) {
 		INT32 nLeftSample = 0, nRightSample = 0;
 		

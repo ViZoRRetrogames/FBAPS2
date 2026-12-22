@@ -477,7 +477,7 @@ static INT32 DrvFrame()
 		if ((DrvInputs[1] & 0x60) == 0) DrvInputs[1] |= 0x60;
 	}
 
-	INT32 nInterleave = nBurnSoundLen;
+	INT32 nInterleave = PS2_INTERLEAVE_CAP(nBurnSoundLen);
 	INT32 nCyclesTotal[2] = { 3000000 / 60, 3579545 / 60 };
 	INT32 nCyclesDone[2] = { 0, 0 };
 

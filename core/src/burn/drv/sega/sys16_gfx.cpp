@@ -1129,6 +1129,22 @@ static void System16ARenderTileLayer(INT32 Page, INT32 PriorityDraw, INT32 Trans
 	}
 }
 
+/* PS2: copia una fila del mapa ya dibujado; con transparencia salta los 0 */
+static inline void Sys16CopyRow(UINT16 *d, const UINT16 *src, INT32 n, INT32 Transparent)
+{
+	if (!Transparent) { memcpy(d, src, n * 2); return; }
+	INT32 i = 0;
+	for (; i + 4 <= n; i += 4) {
+		UINT64 w; memcpy(&w, src + i, 8);
+		if (w == 0) continue;
+		if (src[i + 0]) d[i + 0] = src[i + 0];
+		if (src[i + 1]) d[i + 1] = src[i + 1];
+		if (src[i + 2]) d[i + 2] = src[i + 2];
+		if (src[i + 3]) d[i + 3] = src[i + 3];
+	}
+	for (; i < n; i++) if (src[i]) d[i] = src[i];
+}
+
 static void System16BRenderTileLayer(INT32 Page, INT32 PriorityDraw, INT32 Transparent)
 {
 	INT32 xScroll, yScroll, x, y;
@@ -1225,6 +1241,14 @@ static void System16BRenderTileLayer(INT32 Page, INT32 PriorityDraw, INT32 Trans
 				if (Page == 1 && Transparent == 0) pTileMapSrc = pSys16BgTileMapOpaque + (ySrcOff * 1024);
 			}
 		
+			if (!System16ScreenFlip) {
+				/* PS2: la fila sale del mapa como mucho en dos trozos seguidos */
+				INT32 s0 = (192 - xEffScroll) & 0x3ff;
+				INT32 n0 = 1024 - s0; if (n0 > nScreenWidth) n0 = nScreenWidth;
+				Sys16CopyRow(pTileMapDest, pTileMapSrc + s0, n0, Transparent);
+				if (n0 < nScreenWidth) Sys16CopyRow(pTileMapDest + n0, pTileMapSrc, nScreenWidth - n0, Transparent);
+				continue;
+			}
 			for (x = 0; x < nScreenWidth; x++) {
 				xSrcOff = (x - xEffScroll + 192) & 0x3ff;
 

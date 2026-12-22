@@ -145,9 +145,11 @@ KONAMI_INLINE void tst_di( void )
 /* $0E JMP direct ----- */
 KONAMI_INLINE void jmp_di( void )
 {
+	UINT32 ps2op_ = PCD;
     DIRECT;
-	PCD=EAD;
+	PC =EAD;
 	change_pc(PCD);
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $0F CLR direct -0100 */
@@ -190,6 +192,7 @@ KONAMI_INLINE void sync( void )
 /* $16 LBRA relative ----- */
 KONAMI_INLINE void lbra( void )
 {
+	UINT32 ps2op_ = PCD;
 	IMMWORD(ea);
 	PC += EA;
 	change_pc(PCD);
@@ -197,13 +200,14 @@ KONAMI_INLINE void lbra( void )
 	/* EHC 980508 speed up busy loop */
 	if( EA == 0xfffd && konami_ICount > 0 )
 		konami_ICount = 0;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $17 LBSR relative ----- */
 KONAMI_INLINE void lbsr( void )
 {
 	IMMWORD(ea);
-	PUSHWORD(pPC);
+	PUSHPC;
 	PC += EA;
 	change_pc(PCD);
 }
@@ -301,6 +305,7 @@ KONAMI_INLINE void tfr( void )
 /* $20 BRA relative ----- */
 KONAMI_INLINE void bra( void )
 {
+	UINT32 ps2op_ = PCD;
 	UINT8 t;
 	IMMBYTE(t);
 	PC += SIGNED(t);
@@ -308,6 +313,7 @@ KONAMI_INLINE void bra( void )
 	/* JB 970823 - speed up busy loops */
 	if( t == 0xfe && konami_ICount > 0 )
 		konami_ICount = 0;
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $21 BRN relative ----- */
@@ -525,7 +531,7 @@ KONAMI_INLINE void pshs( void )
 {
 	UINT8 t;
 	IMMBYTE(t);
-	if( t&0x80 ) { PUSHWORD(pPC); konami_ICount -= 2; }
+	if( t&0x80 ) { PUSHPC; konami_ICount -= 2; }
 	if( t&0x40 ) { PUSHWORD(pU);  konami_ICount -= 2; }
 	if( t&0x20 ) { PUSHWORD(pY);  konami_ICount -= 2; }
 	if( t&0x10 ) { PUSHWORD(pX);  konami_ICount -= 2; }
@@ -547,7 +553,7 @@ KONAMI_INLINE void puls( void )
 	if( t&0x10 ) { PULLWORD(XD); konami_ICount -= 2; }
 	if( t&0x20 ) { PULLWORD(YD); konami_ICount -= 2; }
 	if( t&0x40 ) { PULLWORD(UD); konami_ICount -= 2; }
-	if( t&0x80 ) { PULLWORD(PCD); change_pc(PCD); konami_ICount -= 2; }
+	if( t&0x80 ) { PULLWORD(PC); change_pc(PCD); konami_ICount -= 2; }
 
 	/* check after all PULLs */
 	if( t&0x01 ) { CHECK_IRQ_LINES; }
@@ -558,7 +564,7 @@ KONAMI_INLINE void pshu( void )
 {
 	UINT8 t;
 	IMMBYTE(t);
-	if( t&0x80 ) { PSHUWORD(pPC); konami_ICount -= 2; }
+	if( t&0x80 ) { PSHUPC; konami_ICount -= 2; }
 	if( t&0x40 ) { PSHUWORD(pS);  konami_ICount -= 2; }
 	if( t&0x20 ) { PSHUWORD(pY);  konami_ICount -= 2; }
 	if( t&0x10 ) { PSHUWORD(pX);  konami_ICount -= 2; }
@@ -580,7 +586,7 @@ KONAMI_INLINE void pulu( void )
 	if( t&0x10 ) { PULUWORD(XD); konami_ICount -= 2; }
 	if( t&0x20 ) { PULUWORD(YD); konami_ICount -= 2; }
 	if( t&0x40 ) { PULUWORD(SD); konami_ICount -= 2; }
-	if( t&0x80 ) { PULUWORD(PCD); change_pc(PCD); konami_ICount -= 2; }
+	if( t&0x80 ) { PULUWORD(PC); change_pc(PCD); konami_ICount -= 2; }
 
 	/* check after all PULLs */
 	if( t&0x01 ) { CHECK_IRQ_LINES; }
@@ -591,7 +597,7 @@ KONAMI_INLINE void pulu( void )
 /* $39 RTS inherent ----- */
 KONAMI_INLINE void rts( void )
 {
-	PULLWORD(PCD);
+	PULLWORD(PC);
 	change_pc(PCD);
 }
 
@@ -615,7 +621,7 @@ KONAMI_INLINE void rti( void )
 		PULLWORD(YD);
 		PULLWORD(UD);
 	}
-	PULLWORD(PCD);
+	PULLWORD(PC);
 	change_pc(PCD);
 	CHECK_IRQ_LINES;
 }
@@ -632,7 +638,7 @@ KONAMI_INLINE void cwai( void )
      * later, the state is *not* saved again after CWAI.
      */
 	CC |= CC_E; 		/* HJB 990225: save entire state */
-	PUSHWORD(pPC);
+	PUSHPC;
 	PUSHWORD(pU);
 	PUSHWORD(pY);
 	PUSHWORD(pX);
@@ -661,7 +667,7 @@ KONAMI_INLINE void mul( void )
 KONAMI_INLINE void swi( void )
 {
 	CC |= CC_E; 			/* HJB 980225: save entire state */
-	PUSHWORD(pPC);
+	PUSHPC;
 	PUSHWORD(pU);
 	PUSHWORD(pY);
 	PUSHWORD(pX);
@@ -670,7 +676,7 @@ KONAMI_INLINE void swi( void )
 	PUSHBYTE(A);
 	PUSHBYTE(CC);
 	CC |= CC_IF | CC_II;	/* inhibit FIRQ and IRQ */
-	PCD=RM16(0xfffa);
+	PC =RM16(0xfffa);
 	change_pc(PCD);
 }
 
@@ -678,7 +684,7 @@ KONAMI_INLINE void swi( void )
 KONAMI_INLINE void swi2( void )
 {
 	CC |= CC_E; 			/* HJB 980225: save entire state */
-	PUSHWORD(pPC);
+	PUSHPC;
 	PUSHWORD(pU);
 	PUSHWORD(pY);
 	PUSHWORD(pX);
@@ -686,7 +692,7 @@ KONAMI_INLINE void swi2( void )
 	PUSHBYTE(B);
 	PUSHBYTE(A);
     PUSHBYTE(CC);
-	PCD=RM16(0xfff4);
+	PC =RM16(0xfff4);
 	change_pc(PCD);
 }
 
@@ -694,7 +700,7 @@ KONAMI_INLINE void swi2( void )
 KONAMI_INLINE void swi3( void )
 {
 	CC |= CC_E; 			/* HJB 980225: save entire state */
-	PUSHWORD(pPC);
+	PUSHPC;
 	PUSHWORD(pU);
 	PUSHWORD(pY);
 	PUSHWORD(pX);
@@ -702,7 +708,7 @@ KONAMI_INLINE void swi3( void )
 	PUSHBYTE(B);
 	PUSHBYTE(A);
     PUSHBYTE(CC);
-	PCD=RM16(0xfff2);
+	PC =RM16(0xfff2);
 	change_pc(PCD);
 }
 
@@ -1044,7 +1050,7 @@ KONAMI_INLINE void tst_ix( void )
 /* $6E JMP indexed ----- */
 KONAMI_INLINE void jmp_ix( void )
 {
-	PCD=EAD;
+	PC =EAD;
 	change_pc(PCD);
 }
 
@@ -1156,9 +1162,11 @@ KONAMI_INLINE void tst_ex( void )
 /* $7E JMP extended ----- */
 KONAMI_INLINE void jmp_ex( void )
 {
+	UINT32 ps2op_ = PCD;
 	EXTENDED;
-	PCD=EAD;
+	PC =EAD;
 	change_pc(PCD);
+	PS2_IDLE_CHK(ps2op_)
 }
 
 /* $7F CLR extended -0100 */
@@ -1361,7 +1369,7 @@ KONAMI_INLINE void bsr( void )
 {
 	UINT8 t;
 	IMMBYTE(t);
-	PUSHWORD(pPC);
+	PUSHPC;
 	PC += SIGNED(t);
 	change_pc(PCD);
 }
@@ -1592,8 +1600,8 @@ KONAMI_INLINE void cmps_di( void )
 KONAMI_INLINE void jsr_di( void )
 {
 	DIRECT;
-	PUSHWORD(pPC);
-	PCD=EAD;
+	PUSHPC;
+	PC =EAD;
 	change_pc(PCD);
 }
 
@@ -1811,8 +1819,8 @@ KONAMI_INLINE void cmps_ix( void )
 /* $aD JSR indexed ----- */
 KONAMI_INLINE void jsr_ix( void )
 {
-	PUSHWORD(pPC);
-	PCD=EAD;
+	PUSHPC;
+	PC =EAD;
 	change_pc(PCD);
 }
 
@@ -2037,8 +2045,8 @@ KONAMI_INLINE void cmps_ex( void )
 KONAMI_INLINE void jsr_ex( void )
 {
 	EXTENDED;
-	PUSHWORD(pPC);
-	PCD=EAD;
+	PUSHPC;
+	PC =EAD;
 	change_pc(PCD);
 }
 
@@ -3659,7 +3667,8 @@ KONAMI_INLINE void rold_ex( void )
 	}
 }
 
-KONAMI_INLINE void opcode2( void )
+/* PS2: calcula la direccion y dice que tabla usar (0 indexada, 1 directa, 2 extendida) */
+KONAMI_INLINE int konami_postbyte( void )
 {
 	UINT8 ireg2 = ROP_ARG(PCD);
 	PC++;
@@ -3674,9 +3683,8 @@ KONAMI_INLINE void opcode2( void )
 //  case 0x06: EA=0; break; /* normal */
 	case 0x07:
 		EAD=0;
-		(*konami_extended[konami.ireg])();
-        konami_ICount -= 2;
-		return;
+		konami_ICount -= 2;
+		return 2;
 //  case 0x08: EA=0; break; /* indirect - auto increment */
 //  case 0x09: EA=0; break; /* indirect - double auto increment */
 //  case 0x0a: EA=0; break; /* indirect - auto decrement */
@@ -4225,9 +4233,8 @@ KONAMI_INLINE void opcode2( void )
 //  case 0xc3: EA=0; break; /* ???? */
 	case 0xc4:
 		EAD=0;
-		(*konami_direct[konami.ireg])();
-        konami_ICount -= 1;
-		return;
+		konami_ICount -= 1;
+		return 1;
 //  case 0xc5: EA=0; break; /* ???? */
 //  case 0xc6: EA=0; break; /* ???? */
 //  case 0xc7: EA=0; break; /* register d */
@@ -4357,5 +4364,5 @@ KONAMI_INLINE void opcode2( void )
 		logerror("KONAMI: Unknown/Invalid postbyte at PC = %04x\n", PC -1 );
         EAD = 0;
 	}
-	(*konami_indexed[konami.ireg])();
+	return 0;
 }
