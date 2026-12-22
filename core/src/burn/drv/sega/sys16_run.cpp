@@ -2495,6 +2495,10 @@ INT32 System16Init()
 		}
 	}
 
+#if defined(BUILD_PS2)
+	Sys16GsInit();
+#endif
+
 	// Reset the driver
 	System16DoReset();
 	
@@ -2549,6 +2553,9 @@ INT32 System16Exit()
 		mcs51_exit();
 	}
 	
+#if defined(BUILD_PS2)
+	Sys16GsExit();
+#endif
 	GenericTilesExit();
 	System16PaletteExit();
 	System16TileMapsExit();
@@ -2723,6 +2730,10 @@ INT32 System16AFrame()
 {
 	INT32 nInterleave = 100; // alien syndrome needs high interleave for the DAC sounds to be processed
 	
+#if defined(BUILD_PS2)
+	if (!System167751ProgSize) nInterleave = PS2_INTERLEAVE_CAP(nInterleave);	// el DAC del 7751 si necesita trozos finos
+#endif
+
 	if (System16Reset) System16DoReset();
 
 	System16MakeInputs();
@@ -2830,6 +2841,14 @@ INT32 System16BFrame()
 	
 	if ((BurnDrvGetHardwareCode() & HARDWARE_SEGA_YM2413) || Lockonph) nInterleave = System16YM2413IRQInterval;
 	
+#if defined(BUILD_PS2)
+	// PS2: 68000 y 8751 van en trozos grandes; el Z80 y las voces (UPD7759) solo
+	// se atienden en los trozos finos originales mientras suena una voz
+	const INT32 nFine = nInterleave;
+	const INT32 bCoarse = !((BurnDrvGetHardwareCode() & HARDWARE_SEGA_YM2413) || Lockonph) && System16Z80RomNum && !System16MSM6295RomSize;
+	if (bCoarse) nInterleave = PS2_INTERLEAVE_CAP(nInterleave);
+#endif
+
 	if (System16Reset) System16DoReset();
 	
 	System16MakeInputs();
@@ -2864,6 +2883,21 @@ INT32 System16BFrame()
 			}
 		}
 
+#if defined(BUILD_PS2)
+		INT32 bVoice = bCoarse && System16UPD7759DataSize && UPD7759Active(0);
+		if (bVoice) {
+			INT32 nEnd = (i + 1) * nBurnSoundLen / nInterleave;
+			ZetOpen(0);
+			if (pBurnSoundOut && nEnd > nSoundBufferPos) BurnYM2151Render(pBurnSoundOut + (nSoundBufferPos << 1), nEnd - nSoundBufferPos);
+			for (INT32 k = i * nFine / nInterleave; k < (i + 1) * nFine / nInterleave; k++) {
+				nNext = (k + 1) * nCyclesTotal[1] / nFine;
+				nSystem16CyclesDone[1] += ZetRun(nNext - nSystem16CyclesDone[1]);
+				INT32 e = (k + 1) * nBurnSoundLen / nFine;
+				if (pBurnSoundOut && e > nSoundBufferPos) { UPD7759Update(0, pBurnSoundOut + (nSoundBufferPos << 1), e - nSoundBufferPos); nSoundBufferPos = e; }
+			}
+			ZetClose();
+		} else
+#endif
 		// Run Z80
 		if (System16Z80RomNum || ((BurnDrvGetHardwareCode() & HARDWARE_SEGA_ISGSM) && System16Z80Enable)) {
 			nCurrentCPU = 1;
@@ -2895,6 +2929,19 @@ INT32 System16BFrame()
 			}
 		}
 
+#if defined(BUILD_PS2)
+		if (bVoice) continue;
+		if (bCoarse && pBurnSoundOut) {
+			INT32 nEnd = (i + 1) * nBurnSoundLen / nInterleave;
+			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
+			ZetOpen(0);
+			BurnYM2151Render(pSoundBuf, nEnd - nSoundBufferPos);
+			if (System16UPD7759DataSize) UPD7759Update(0, pSoundBuf, nEnd - nSoundBufferPos);
+			ZetClose();
+			nSoundBufferPos = nEnd;
+			continue;
+		}
+#endif
 		if (pBurnSoundOut) {
 			INT32 nSegmentLength = nBurnSoundLen / nInterleave;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
@@ -2958,6 +3005,9 @@ INT32 System18Frame()
 	INT32 nInterleave = nBurnSoundLen;
 
 	if (HammerAway) nInterleave = 100;
+#if defined(BUILD_PS2)
+	if (nPS2InterleaveMax < 100) nInterleave = (nInterleave > nPS2InterleaveMax * 2) ? nPS2InterleaveMax * 2 : nInterleave;
+#endif
 
 	if (System16Reset) System16DoReset();
 

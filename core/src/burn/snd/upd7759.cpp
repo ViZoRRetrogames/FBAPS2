@@ -386,6 +386,9 @@ void UPD7759Update(INT32 chip, INT16 *pSoundBuf, INT32 nLength)
 	Chip->pos = Pos;
 }
 
+// PS2: 1 si esta sonando algo (si no, no hace falta atenderlo a trozos finos)
+INT32 UPD7759Active(INT32 chip) { return Chips[chip] && Chips[chip]->state != STATE_IDLE; }
+
 void UPD7759Reset()
 {
 #if defined FBA_DEBUG

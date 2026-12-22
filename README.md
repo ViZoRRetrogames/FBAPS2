@@ -15,7 +15,7 @@ a los clásicos arcade **a velocidad completa y sin saltar imágenes**.
 *Proyecto/idea empezada por ViZoR RetroGames y terminada con ayuda de Claude (Anthropic).*
 *Project/idea started by ViZoR RetroGames and finished with the help of Claude (Anthropic).*
 
-> ⚠️ **Versión BETA (v0.40).** No todos los sistemas van igual de rápidos: mira
+> ⚠️ **Versión BETA (v0.41).** No todos los sistemas van igual de rápidos: mira
 > [Rendimiento](#rendimiento) antes de probar. Los informes con el archivo `fba_log.txt` son bienvenidos.
 ---
 
@@ -44,7 +44,7 @@ No incluye todavía **Neo-Geo ni CPS2**.
 
 - **Dibuja el chip gráfico de la PS2 (GS).** En los juegos que lo admiten, el GS pinta fondos y sprites en
   lugar del procesador, que queda libre para emular la placa. Se puede activar o desactivar en Opciones.
-  Hoy lo usan las placas de Konami indicadas en [Rendimiento](#rendimiento).
+  Hoy lo usan las placas de Konami y de Sega indicadas en [Rendimiento](#rendimiento).
 - **Salta los tiempos de espera.** Las CPU de una placa pasan mucho rato dando vueltas esperando un aviso. El
   emulador lo detecta y no emula esa espera (68000, Z80, 6809, 6309, Konami, HuC6280 y microcontrolador 8751).
   En Golden Axe, saltar las esperas del 8751 bajó la media de 27,7 a 25,0 ms por imagen en consola, sin cambiar
@@ -60,19 +60,22 @@ No incluye todavía **Neo-Geo ni CPS2**.
 
 ### Rendimiento
 
-Medido en una PS2 PAL real a 60 Hz (el límite para ir a 60 es de 16,7 ms por imagen):
+Medido en una PS2 PAL real (el límite para ir a velocidad completa es de 16,7 ms por imagen):
 
 | Juego | Media por imagen | Resultado |
 |---|---|---|
 | The Simpsons (Konami) | 9,4 ms | velocidad completa |
 | Asterix (Konami) | 9,8 ms | velocidad completa |
 | Vendetta (Konami) | 13,5 ms | velocidad completa, con bajadas al 93-96 % en escenas cargadas |
-| Golden Axe (Sega) | 25,0 ms | lento (50-90 %), en desarrollo |
+| Golden Axe (Sega) | 8,7 ms (en modo PAL 50 Hz) | velocidad completa |
 | The Ninja Kids (Taito) | 30,9 ms (v0.39) | lento (36-73 %) |
 
 - **Konami** es el sistema más trabajado: en las placas con los chips K052109/K051960/K053245/K053247
   dibuja el chip gráfico de la PS2. Las placas Konami con otros chips (Gradius 3, 88 Games, Xexex,
   Mystic Warriors…) siguen dibujándose con el procesador y van más lentas.
+- **Sega System 16A, 16B y 18** (Golden Axe, Shinobi, Altered Beast…): también dibuja el chip gráfico. En consola
+  solo se ha probado Golden Axe. Las copias bootleg, los juegos de pistola y las placas de OutRun, After Burner y
+  similares siguen dibujándose con el procesador.
 - **El resto de sistemas** dibuja con el procesador: los juegos sencillos o antiguos pueden ir bien,
   los más cargados van lentos. La mayoría no se ha probado juego a juego en una consola.
 
@@ -88,6 +91,34 @@ todos los juegos de tu USB y carga solo el ELF que toca cuando eliges un juego.
    juegos cuyas ROMs FBNeo ha vuelto a volcar). El de 0.2.97.39 también vale para casi todo, pero a
    algunos juegos (p. ej. Golden Axe) les faltan ficheros. Los clones necesitan el zip del padre.
 3. Arranca `FBA.ELF` desde wLaunchELF, FMCB, OPL u otro lanzador.
+
+**Así tiene que quedar el USB:**
+
+```text
+USB (FAT32)
+└── FBA/
+    ├── FBA.ELF              ← arranca siempre este
+    ├── FBA_ATARI.ELF
+    ├── FBA_CAVE.ELF
+    ├── FBA_CPS1.ELF
+    ├── FBA_DATAEAST.ELF
+    ├── FBA_IREM.ELF
+    ├── FBA_KONAMI.ELF
+    ├── FBA_PSIKYO.ELF
+    ├── FBA_SEGA.ELF
+    ├── FBA_TAITO.ELF
+    ├── FBA_TOAPLAN.ELF
+    ├── FBA_VARIOS.ELF
+    ├── fba.cfg              ← configuración (se crea sola)
+    ├── fba_log.txt          ← registro (se crea solo)
+    └── roms/
+        ├── simpsons.zip     ← tus ROMs, en zip y sin cambiarles el nombre
+        ├── goldnaxe.zip
+        └── ...
+```
+
+> 📌 **De momento solo carga desde USB** (la carpeta `FBA` tiene que estar en la raíz). En el futuro se plantea
+> añadir otros dispositivos: MMCE, disco duro (HDD), MX4SIO, etc.
 
 No se incluye ninguna ROM. Usa solo ROMs que tengas derecho a usar.
 
@@ -128,7 +159,7 @@ Se pueden usar los dos mandos (jugadores 1 y 2).
 - **Sonido:** frecuencia de trabajo del núcleo. 22050 Hz aligera los juegos más pesados.
 - **Saltar imágenes:** solo si el juego va justo; por defecto no hace falta.
 - **Dibujo por el GS:** el chip gráfico de la PS2 dibuja los juegos que lo admiten
-  (de momento los de Konami con los chips indicados arriba). El resto dibuja por el procesador.
+  (de momento los de Konami y Sega indicados arriba). El resto dibuja por el procesador.
 - **Saltar esperas CPU:** no emula los ratos en que la CPU del juego solo espera.
 - **Núcleo 68000:** C68K (rápido) o Musashi (para comprobar si un juego falla).
 - **Ritmo de la tele, Posición de imagen, Buscar juegos.**
@@ -182,7 +213,7 @@ make            # nucleo (core/) y todos los ELF (app/out/)
 A port of FB Alpha 0.2.97.44 (libretro/fbalpha base) to real PlayStation 2 hardware, aimed at
 playing classic arcade games **at full speed without frameskip**.
 
-> ⚠️ **BETA (v0.40).** Speed varies a lot between systems: see [Performance](#performance) first.
+> ⚠️ **BETA (v0.41).** Speed varies a lot between systems: see [Performance](#performance) first.
 > Reports with `fba_log.txt` are welcome.
 
 ### Systems
@@ -195,7 +226,7 @@ ELF automatically. Neo-Geo and CPS2 are not included yet.
 
 - **The PS2 graphics chip (GS) does the drawing.** In supported games the GS paints backgrounds and sprites
   instead of the CPU, which is left free to emulate the board. It can be switched on or off in Options.
-  Today it is used by the Konami boards listed under [Performance](#performance).
+  Today it is used by the Konami and Sega boards listed under [Performance](#performance).
 - **Idle-loop skipping.** Arcade CPUs spend a lot of time spinning while they wait for an event. The emulator
   detects this and does not emulate the wait (68000, Z80, 6809, 6309, Konami, HuC6280 and the 8751
   microcontroller). In Golden Axe, skipping the 8751 waits cut the average from 27.7 to 25.0 ms per frame on
@@ -211,19 +242,22 @@ ELF automatically. Neo-Geo and CPS2 are not included yet.
 
 ### Performance
 
-Measured on a real PAL PS2 at 60 Hz (a frame must take less than 16.7 ms to reach 60 fps):
+Measured on a real PAL PS2 (a frame must take less than 16.7 ms to run at full speed):
 
 | Game | Average per frame | Result |
 |---|---|---|
 | The Simpsons (Konami) | 9.4 ms | full speed |
 | Asterix (Konami) | 9.8 ms | full speed |
 | Vendetta (Konami) | 13.5 ms | full speed, dropping to 93–96 % in busy scenes |
-| Golden Axe (Sega) | 25.0 ms | slow (50–90 %), work in progress |
+| Golden Axe (Sega) | 8.7 ms (in PAL 50 Hz mode) | full speed |
 | The Ninja Kids (Taito) | 30.9 ms (v0.39) | slow (36–73 %) |
 
 - **Konami** is the most polished system: on boards using the K052109/K051960/K053245/K053247 chips the
   PS2 graphics chip does the drawing. Konami boards with other chips (Gradius 3, 88 Games, Xexex, Mystic
   Warriors…) are still drawn by the CPU and run slower.
+- **Sega System 16A, 16B and 18** (Golden Axe, Shinobi, Altered Beast…): also drawn by the graphics chip. Only
+  Golden Axe has been tested on a console. Bootlegs, gun games and the OutRun, After Burner and similar boards are
+  still drawn by the CPU.
 - **All other systems** are drawn by the CPU: simple or older games may run fine, busy ones are slow. Most
   have not been tested game by game on a console.
 
@@ -234,6 +268,34 @@ Measured on a real PAL PS2 at 60 Hz (a frame must take less than 16.7 ms to reac
    work (checked against FBNeo's official DAT: 94 % of games load as-is; the rest were redumped by
    FBNeo). 0.2.97.39 mostly works but some games (e.g. Golden Axe) miss files. Clones need the parent zip.
 3. Launch `FBA.ELF` from wLaunchELF, FMCB, OPL or any other loader.
+
+**This is how the USB drive must look:**
+
+```text
+USB (FAT32)
+└── FBA/
+    ├── FBA.ELF              ← always launch this one
+    ├── FBA_ATARI.ELF
+    ├── FBA_CAVE.ELF
+    ├── FBA_CPS1.ELF
+    ├── FBA_DATAEAST.ELF
+    ├── FBA_IREM.ELF
+    ├── FBA_KONAMI.ELF
+    ├── FBA_PSIKYO.ELF
+    ├── FBA_SEGA.ELF
+    ├── FBA_TAITO.ELF
+    ├── FBA_TOAPLAN.ELF
+    ├── FBA_VARIOS.ELF
+    ├── fba.cfg              ← settings (created automatically)
+    ├── fba_log.txt          ← log (created automatically)
+    └── roms/
+        ├── simpsons.zip     ← your ROMs, zipped, keep their original names
+        ├── goldnaxe.zip
+        └── ...
+```
+
+> 📌 **Only USB is supported for now** (the `FBA` folder must be in the root). Other devices are being considered
+> for the future: MMCE, hard drive (HDD), MX4SIO, etc.
 
 No ROMs are included. Only use ROMs you are entitled to use.
 

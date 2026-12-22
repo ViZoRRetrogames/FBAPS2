@@ -4,6 +4,7 @@ typedef void (*drqcallback)(INT32 param);
 
 void UPD7759Update(INT32 chip, INT16 *pSoundBuf, INT32 nLength);
 void UPD7759Reset();
+INT32 UPD7759Active(INT32 chip);
 void UPD7759Init(INT32 chip, INT32 clock, UINT8* pSoundData);
 void UPD7759SetRoute(INT32 chip, double nVolume, INT32 nRouteDir);
 void UPD7759SetDrqCallback(INT32 chip, drqcallback Callback);

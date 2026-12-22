@@ -25,6 +25,9 @@
 #define PS2GS_ZWRITE		0x10	// se pinta siempre y apunta su z (capas)
 #define PS2GS_ZTEST			0x20	// solo donde su z es mayor que la apuntada (sprites)
 
+// sombra con todos los colores que se pintan (la paleta debe ser negra)
+#define PS2GS_SHADOWALL		0x40
+
 #define PS2GS_MAX_BANKS		4
 #define PS2GS_BANK_FILL		0xff	// rectangulo de un color (code = indice de color)
 
@@ -44,6 +47,8 @@ typedef struct {
 	UINT8 *gfx;			// graficos expandidos: 1 byte por pixel (0-15)
 	INT32 tw, th;		// tamano de casilla (8x8 o 16x16)
 	UINT32 count;		// numero de casillas
+	void (*fetch)(UINT32 code, UINT8 *dst);	// si no hay gfx: prepara la casilla a 4 bits por pixel
+	UINT32 gen;			// cambia cuando los codigos dejan de valer lo mismo
 } PS2GsBank;
 
 // el frontend pone esto a 1 si quiere que el driver genere la lista

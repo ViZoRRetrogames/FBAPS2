@@ -65,7 +65,7 @@ generated/$(1)/driverlist.h: $(call fam_drv,$(1))
 
 obj/fam/$(1)/burn.o: $(S)/burn/burn.cpp generated/$(1)/driverlist.h
 	@mkdir -p $$(dir $$@)
-	@$$(CXX) -Igenerated/$(1) $$(CXXFLAGS) -c $$< -o $$@ || echo "FALLO $$<"
+	@$$(CXX) -Igenerated/$(1) $$(CXXFLAGS) -MMD -MP -c $$< -o $$@ || echo "FALLO $$<"
 
 libfba_$(1).a: $(call fam_objs,$(1))
 	rm -f $$@
@@ -75,14 +75,17 @@ $(foreach f,$(FAMILIES),$(eval $(call FAMRULE,$(f))))
 
 obj/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CXXFLAGS) -c $< -o $@ || echo "FALLO $<"
+	@$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@ || echo "FALLO $<"
 
 obj/%.o: %.c
 	@mkdir -p $(dir $@)
-	@$(CC) $(CFLAGS) -c $< -o $@ || echo "FALLO $<"
+	@$(CC) $(CFLAGS) -MMD -MP -c $< -o $@ || echo "FALLO $<"
 
 clean:
 	rm -rf obj libfbacommon.a libfba_*.a
 
 # Sonido: constantes decimales en precision simple (la PS2 solo tiene FPU de 32 bits)
 $(filter obj/$(S)/burn/snd/%,$(OBJS)): OPT += -fsingle-precision-constant
+
+# recompilar lo que use una cabecera cuando la cabecera cambie
+-include $(shell find obj obja -name "*.d" 2>/dev/null)

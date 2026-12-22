@@ -58,6 +58,7 @@ void PS2GsSetBank(INT32 n, UINT8 *gfx, INT32 tw, INT32 th, UINT32 count)
 	PS2GsBanks[n].tw = tw;
 	PS2GsBanks[n].th = th;
 	PS2GsBanks[n].count = count;
+	PS2GsBanks[n].fetch = NULL;
 }
 
 void PS2GsSetPalette(UINT32 *pal, INT32 npal16, INT32 bgr)
@@ -102,8 +103,15 @@ void PS2GsRefRender(UINT32 *dst, INT32 pitch)
 			continue;
 		}
 		PS2GsBank *b = &PS2GsBanks[q->bank];
-		if (b->gfx == NULL || q->code >= b->count) continue;
+		if ((b->gfx == NULL && b->fetch == NULL) || q->code >= b->count) continue;
+		static UINT8 cell[256];
 		UINT8 *gfx = b->gfx + q->code * b->tw * b->th;
+		if (b->fetch) {
+			static UINT8 pk[128] __attribute__((aligned(16)));
+			b->fetch(q->code, pk);
+			for (INT32 k = 0; k < b->tw * b->th; k++) cell[k] = (pk[k >> 1] >> ((k & 1) * 4)) & 15;
+			gfx = cell;
+		}
 		INT32 var = q->flags & PS2GS_VAR_MASK;
 		INT32 shadowpen = 15;
 		UINT32 *pal = pPS2GsPalette + q->pal * 16;
@@ -136,7 +144,14 @@ void PS2GsRefRender(UINT32 *dst, INT32 pitch)
 				switch (var) {
 					case PS2GS_VAR_NORMAL: if (p) { d[sx] = ref_color(pal[p]); drawn = 1; } break;
 					case PS2GS_VAR_OPAQUE: d[sx] = ref_color(pal[p]); drawn = 1; break;
-					case PS2GS_VAR_NOSHADOW: if (p && p != shadowpen) { d[sx] = ref_color(pal[p]); drawn = 1; } break;
+					case PS2GS_VAR_NOSHADOW: if (p && p != shadowpen) {
+							if (q->flags & PS2GS_SHADOWALL) {
+								UINT32 c = d[sx], o = 0;
+								for (INT32 k = 0; k < 24; k += 8) { INT32 ch = (c >> k) & 0xff; ch += (-ch * nPS2GsShadowAlpha) >> 7; o |= (UINT32)ch << k; }
+								d[sx] = o;
+							} else d[sx] = ref_color(pal[p]);
+							drawn = 1;
+						} break;
 					case PS2GS_VAR_SHADOW:
 						if (p == shadowpen) {
 							UINT32 c = d[sx], o = 0;

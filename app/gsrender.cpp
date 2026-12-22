@@ -48,6 +48,7 @@ typedef struct {
 static gs_cache_t cache8, cache16;
 static u16 *bank_map[PS2GS_MAX_BANKS];   /* codigo -> casilla de la cache (0xffff = no esta) */
 static u32 bank_map_n[PS2GS_MAX_BANKS];
+static u32 bank_gen[PS2GS_MAX_BANKS];
 static u32 frame_no = 1;
 static int gsr_ready = 0;
 /* copia de la paleta ya subida: si no cambia, no se vuelve a convertir ni subir */
@@ -107,7 +108,8 @@ static int gsr_prepare(void)
     if (!cache_init(&cache16, 16, 16, 10)) return 0;
     for (int i = 0; i < PS2GS_MAX_BANKS; i++) {
         free(bank_map[i]); bank_map[i] = NULL; bank_map_n[i] = 0;
-        if (PS2GsBanks[i].gfx && PS2GsBanks[i].count) {
+        bank_gen[i] = PS2GsBanks[i].gen;
+        if ((PS2GsBanks[i].gfx || PS2GsBanks[i].fetch) && PS2GsBanks[i].count) {
             bank_map_n[i] = PS2GsBanks[i].count;
             bank_map[i] = (u16 *)malloc(bank_map_n[i] * 2);
             if (!bank_map[i]) return 0;
@@ -204,9 +206,10 @@ static void upload_tile(gs_cache_t *c, int slot, PS2GsBank *b, u32 code)
     pp[1] = 0;
     pp += 2;
     /* 1 byte por pixel -> 2 pixeles por byte (el de la izquierda en los 4 bits bajos) */
-    const u8 *src = b->gfx + code * c->tw * c->th;
     u8 *dst = (u8 *)pp;
-    for (int i = 0; i < bytes; i++) dst[i] = (src[2 * i] & 15) | ((src[2 * i + 1] & 15) << 4);
+    if (b->fetch) b->fetch(code, dst);
+    else { const u8 *src = b->gfx + code * c->tw * c->th;
+    for (int i = 0; i < bytes; i++) dst[i] = (src[2 * i] & 15) | ((src[2 * i + 1] & 15) << 4); }
     pp += qw * 2;
     need_texflush = 1;
     gsr_stat_uploads++;
@@ -291,6 +294,15 @@ int gsr_render(void)
     int fbw = (W + 63) / 64;
 
     frame_no++;
+    for (int i = 0; i < PS2GS_MAX_BANKS; i++) if (bank_map[i] && bank_gen[i] != PS2GsBanks[i].gen) {
+        /* los codigos de este banco ya no valen lo mismo: olvidar sus casillas */
+        bank_gen[i] = PS2GsBanks[i].gen;
+        memset(bank_map[i], 0xff, bank_map_n[i] * 2);
+        for (int k = 0; k < 2; k++) {
+            gs_cache_t *c = k ? &cache16 : &cache8;
+            for (int s = 0; s < c->nslots; s++) if ((c->owner[s] >> 24) == (u32)i + 1) c->owner[s] = 0;
+        }
+    }
     gsr_stat_quads += nPS2GsCount;
     pp = pk; run_tag = NULL; run_n = 0; need_texflush = 0;
 
@@ -368,7 +380,7 @@ int gsr_render(void)
 
         if (need_texflush) { ad_begin(1); ad(GS_TEXFLUSH, 0); need_texflush = 0; }
         if (ci != cur_cache || pal != cur_pal || var != cur_var) {
-            int shadow = (var == 2);
+            int shadow = (var == 2) || (q->flags & PS2GS_SHADOWALL) != 0;
             int n = 2 + (shadow != cur_shadow);
             ad_begin(n);
             if (shadow != cur_shadow) {

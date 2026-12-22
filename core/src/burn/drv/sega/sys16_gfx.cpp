@@ -3095,6 +3095,10 @@ static INT32 PhilkoCalcPalette()
 	return 0;
 }
 
+#if defined(BUILD_PS2)
+#include "sys16_gs.inc"
+#endif
+
 /*====================================================
 Frame Rendering
 ====================================================*/
@@ -3128,6 +3132,9 @@ INT32 System16ARender()
 	}
 	
 	System16AUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (Sys16GsRender(0)) return 0;
+#endif
 	System16ACreateTileMaps();
 	
 	System16CalcPalette();
@@ -3210,6 +3217,9 @@ INT32 System16BRender()
 	}
 	
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (Sys16GsRender(1)) return 0;
+#endif
 	System16BCreateTileMaps();
 	
 	if (Lockonph) {
@@ -3242,6 +3252,9 @@ INT32 System16BAltRender()
 	}
 
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (Sys16GsRender(2)) return 0;
+#endif
 	System16BAltCreateTileMaps();
 	
 	System16CalcPalette();
@@ -3272,6 +3285,9 @@ INT32 System18Render()
 	INT32 VDPPri = (System18VdpMixing & 1) ? (1 << VDPLayer) : 0;
 	
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (Sys16GsRender(1)) return 0;
+#endif
 	System16BCreateTileMaps();
 	
 	System16CalcPalette();

@@ -50,8 +50,8 @@ extern "C" const int app_family;        /* familia de este ELF (fam_*.c) */
 static char app_dir[256] = "mass:/FBA/";
 static const char *autostart_game = NULL;
 
-#define APP_VERSION "v0.40 BETA (FBA 0.2.97.44)"
-#define APP_VER_SHORT "v0.40"
+#define APP_VERSION "v0.41 BETA (FBA 0.2.97.44)"
+#define APP_VER_SHORT "v0.41"
 #define ROM_DIR "mass:/FBA/roms"
 
 /* ================================================================ IRX === */

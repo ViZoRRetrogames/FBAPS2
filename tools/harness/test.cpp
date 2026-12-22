@@ -184,6 +184,12 @@ int main(int argc, char** argv) {
 			BurnAcb = syn_acb; INT32 mn = 0; BurnAreaScan(ACB_MEMORY_RAM | ACB_WRITE, &mn);
 			for (int q = 0; q < 16; q++) K053251Write(q, srnd() & 0x3f);
 			if (KonamiIC_K052109InUse) { static const unsigned rg[] = {0x1c80,0x1d80,0x1e80,0x1f00}; for (int q = 0; q < 4; q++) K052109Write(rg[q], (q == 0) ? ((k % 3) ? 0 : srnd()) : srnd()); }
+			{ extern INT32 System16VideoEnable, System16ScreenFlip, System18VdpEnable, System16SpriteBanks[16], System16TileBanks[8], System16RowScroll, System16ColScroll;	/* placas Sega */
+			  extern INT32 System16RecalcBgTileMap, System16RecalcBgAltTileMap, System16RecalcFgTileMap, System16RecalcFgAltTileMap;
+			  System16VideoEnable = 1; System16ScreenFlip = 0; System18VdpEnable = 0; System16RowScroll = k & 1; System16ColScroll = (k >> 1) & 1;
+			  System16RecalcBgTileMap = System16RecalcBgAltTileMap = System16RecalcFgTileMap = System16RecalcFgAltTileMap = 1;
+			  for (int q = 0; q < 16; q++) System16SpriteBanks[q] = srnd() & 7; for (int q = 0; q < 8; q++) System16TileBanks[q] = srnd() & 3; }
+			{ extern UINT8 *System16SpriteRam; extern UINT32 System16SpriteRamSize; if (System16SpriteRam && getenv("S16REAL")) for (unsigned q = 0; q < System16SpriteRamSize / 2; q += 8) { INT16 *w = (INT16*)System16SpriteRam + q; if (atoi(getenv("S16REAL")) == 1) w[2] = (INT8)w[2] >> 2; w[5] = 0; w[3] = (w[3] & 0xbfff) | 0x2000; } }
 			nPS2GsReady = 0; pBurnPS2Direct32 = NULL; BurnDrvRedraw();
 			if (!nPS2GsReady) { printf("SYNTH: el driver no ha hecho lista\n"); return 0; }
 			PS2GsRefRender(a, W); memcpy(b, a, W*H*4);
@@ -196,7 +202,7 @@ int main(int argc, char** argv) {
 				#define DG(x) (abs((int)((x>>19)&31)-r) > 2 || abs((int)((x>>11)&31)-g) > 2 || abs((int)((x>>3)&31)-bl) > 2)
 				d1 += DG(a[i]); d2 += DG(b[i]); }
 			double p = 100.0 * d2 / (W*H); sum += p; if (p > 1) bad++;
-			if (k < 3) printf("  k%d: %d cuadrados, %.0f%% con color, distinto ref %.2f%% gs %.2f%%\n", k, qn, 100.0*nz/(W*H), 100.0*d1/(W*H), p);
+			if (k < 3 || getenv("SYNV")) printf("  k%d: %d cuadrados, %.0f%% con color, distinto ref %.2f%% gs %.2f%%\n", k, qn, 100.0*nz/(W*H), 100.0*d1/(W*H), p);
 			if (p >= worst) { worst = p; FILE *o = fopen("/tmp/syn.ppm", "wb"); fprintf(o, "P6 %d %d 255\n", W*2, H);
 				for (int y = 0; y < H; y++) for (int q = 0; q < 2; q++) for (int x = 0; x < W; x++) { unsigned v = b[y*W+x], c = fb[y*W+x]; unsigned char z[3]; if (!q) { z[0]=(c&31)<<3; z[1]=((c>>5)&31)<<3; z[2]=((c>>10)&31)<<3; } else { z[0]=v>>16; z[1]=v>>8; z[2]=v; } fwrite(z,1,3,o); } fclose(o); }
 		}

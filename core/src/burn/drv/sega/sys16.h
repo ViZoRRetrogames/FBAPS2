@@ -282,6 +282,8 @@ extern bool bSystem16BootlegRender;
 extern UINT16 *pTempDraw;
 
 void System16PaletteInit();
+void Sys16GsInit();
+void Sys16GsExit();
 void System16PaletteExit();
 
 void System16GfxScan(INT32 nAction);
