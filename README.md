@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="Preview.png" alt="FBA-PS2: interfaz del emulador / emulator interface" width="550">
+  <a href="https://youtu.be/rPpZtgroVv8">
+    <img src="Preview.png" alt="FBA-PS2: ver el vídeo en YouTube / watch the video on YouTube" width="550">
+  </a>
 </p>
 
 # FBA-PS2 — FB Alpha para PlayStation 2 (BETA)
