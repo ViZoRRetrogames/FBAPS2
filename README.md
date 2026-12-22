@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="preview.png" alt="Preview" width="550">
+  <img src="Preview.png" alt="FBA-PS2: interfaz del emulador / emulator interface" width="550">
 </p>
 
 # FBA-PS2 — FB Alpha para PlayStation 2 (BETA)
