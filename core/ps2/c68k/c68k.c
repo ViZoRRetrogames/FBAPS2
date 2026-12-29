@@ -41,12 +41,15 @@ unsigned char *c68k_jaddr[C68K_JMAX];
 unsigned char c68k_jold[C68K_JMAX];
 unsigned int c68k_jn = 0, c68k_jgen = 0, c68k_io_epoch = 0;
 
-typedef struct { unsigned int pc; c68k_struc *cpu; unsigned int gen, jpos, io; unsigned int st[8 + 8 + 7 + 1]; } c68k_idle_ent;
+typedef struct { unsigned int pc; c68k_struc *cpu; unsigned int gen, jpos, io; unsigned int st[8 + 8 + 7 + 1]; unsigned int backoff, skip; } c68k_idle_ent;
 static c68k_idle_ent idle_tab[8];
 
 static int c68k_idle_test(c68k_struc *cpu, unsigned int pc)
 {
 	c68k_idle_ent *e = &idle_tab[(pc >> 1) & 7];
+	/* un bucle que cambia algo en cada vuelta se comprueba cada vez menos (hasta 1 de
+	   cada 16); la foto guardada sigue valiendo para la siguiente comprobacion */
+	if (e->pc == pc && e->cpu == cpu && e->skip && e->gen == c68k_jgen) { e->skip--; return 0; }
 	if (e->pc == pc && e->cpu == cpu && e->gen == c68k_jgen && e->io == c68k_io_epoch &&
 	    !memcmp(e->st, cpu->D, sizeof(e->st))) {
 		unsigned int i, j, ok = 1;
@@ -55,8 +58,10 @@ static int c68k_idle_test(c68k_struc *cpu, unsigned int pc)
 			for (j = e->jpos; j < i; j++) if (c68k_jaddr[j] == a) break;
 			if (j == i && *a != c68k_jold[i]) ok = 0;	/* primer cambio de esa direccion: debe estar como estaba */
 		}
-		if (ok) { c68k_idle_hits++; return 1; }
+		if (ok) { c68k_idle_hits++; e->backoff = 0; return 1; }
 	}
+	if (e->pc == pc && e->cpu == cpu && e->gen == c68k_jgen) e->backoff = e->backoff ? (e->backoff >= 8 ? 15 : e->backoff * 2) : 1; else if (e->pc != pc) e->backoff = 0;
+	e->skip = (e->gen == c68k_jgen) ? e->backoff : 0;
 	e->pc = pc; e->cpu = cpu; e->gen = c68k_jgen; e->jpos = c68k_jn; e->io = c68k_io_epoch;
 	memcpy(e->st, cpu->D, sizeof(e->st));
 	return 0;

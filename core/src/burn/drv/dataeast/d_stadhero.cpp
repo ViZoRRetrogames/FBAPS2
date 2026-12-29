@@ -161,7 +161,7 @@ static UINT16 __fastcall stadhero_main_read_word(UINT32 address)
 
 		case 0x30c002:
 		case 0x30c003:
-			return (DrvInputs[1] & 0x7f) | ((DrvInputs[1] & 0x7f) << 8) | (vblank ? 0x8080 : 0);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x7f) | ((DrvInputs[1] & 0x7f) << 8) | (vblank ? 0x8080 : 0));
 	}
 
 	return 0;
@@ -185,7 +185,7 @@ static UINT8 __fastcall stadhero_main_read_byte(UINT32 address)
 
 		case 0x30c002:
 		case 0x30c003:
-			return (DrvInputs[1] & 0x7f) | (vblank ? 0x80 : 0);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x7f) | (vblank ? 0x80 : 0));
 	}
 
 	return 0;

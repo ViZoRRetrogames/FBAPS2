@@ -6,6 +6,7 @@
 #include "z80_intf.h"
 #include "h6280_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "deco146.h"
 #include "burn_ym2203.h"
 #include "burn_ym2151.h"
@@ -498,6 +499,7 @@ static void __fastcall cninja_main_write_word(UINT32 address, UINT16 data)
 
 			if ((~irq_mask & 0x02) && (scanline > 0) && (scanline < 240)) {
 				irq_timer = scanline;
+				SekRunEnd();
 			} else {
 				irq_timer = -1;
 			}
@@ -562,6 +564,7 @@ static void __fastcall cninja_main_write_byte(UINT32 address, UINT8 data)
 
 			if ((~irq_mask & 0x02) && (scanline > 0) && (scanline < 240)) {
 				irq_timer = scanline;
+				SekRunEnd();
 			} else {
 				irq_timer = -1;
 			}
@@ -613,7 +616,7 @@ static UINT16 __fastcall cninja_main_read_word(UINT32 address)
 			return (DrvDips[1] << 8) | (DrvDips[0] << 0);
 
 		case 0x17ff28:
-			return (DrvInputs[1] & 0x07) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x07) | (deco16_vblank & 0x08));
 
 		case 0x17ff2c:
 			return DrvInputs[0];
@@ -658,7 +661,7 @@ static UINT8 __fastcall cninja_main_read_byte(UINT32 address)
 
 	//	case 0x17ff28:
 		case 0x17ff29:
-			return (DrvInputs[1] & 0x07) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x07) | (deco16_vblank & 0x08));
 
 		case 0x17ff2c:
 			return DrvInputs[0] >> 8;
@@ -794,6 +797,7 @@ static void __fastcall robocop2_main_write_word(UINT32 address, UINT16 data)
 
 			if ((~irq_mask & 0x02) && (scanline > 0) && (scanline < 240)) {
 				irq_timer = scanline;
+				SekRunEnd();
 			} else {
 				irq_timer = -1;
 			}
@@ -835,6 +839,7 @@ static void __fastcall robocop2_main_write_byte(UINT32 address, UINT8 data)
 			scanline = data & 0xff;
 			if ((~irq_mask & 0x02) && (scanline > 0) && (scanline < 240)) {
 				irq_timer = scanline;
+				SekRunEnd();
 			} else {
 				irq_timer = -1;
 			}
@@ -1031,6 +1036,10 @@ static void DrvBootlegCharDecode(UINT8 *gfx, INT32 len)
 	BurnFree (dst);
 }
 
+// PS2: cada juego reserva lo que usan sus graficos, no lo del mas grande
+static INT32 nGfxLen[5] = { 0x200000, 0x200000, 0x300000, 0xa00000, 0x100000 };
+static void DrvGfxLen(INT32 a, INT32 b, INT32 c, INT32 d, INT32 e) { nGfxLen[0] = a; nGfxLen[1] = b; nGfxLen[2] = c; nGfxLen[3] = d; nGfxLen[4] = e; }
+
 static INT32 MemIndex()
 {
 	UINT8 *Next; Next = AllMem;
@@ -1039,11 +1048,11 @@ static INT32 MemIndex()
 	DrvZ80ROM	= Next;
 	DrvHucROM	= Next; Next += 0x010000;
 
-	DrvGfxROM0	= Next; Next += 0x200000;
-	DrvGfxROM1	= Next; Next += 0x200000;
-	DrvGfxROM2	= Next; Next += 0x300000;
-	DrvGfxROM3	= Next; Next += 0xa00000;
-	DrvGfxROM4	= Next; Next += 0x100000;
+	DrvGfxROM0	= Next; Next += nGfxLen[0];
+	DrvGfxROM1	= Next; Next += nGfxLen[1];
+	DrvGfxROM2	= Next; Next += nGfxLen[2];
+	DrvGfxROM3	= Next; Next += nGfxLen[3];
+	DrvGfxROM4	= Next; Next += nGfxLen[4];
 
 	MSM6295ROM	= Next;
 	DrvSndROM0	= Next; Next += 0x100000;
@@ -1079,7 +1088,7 @@ static UINT16 deco_104_port_a_cb()
 
 static UINT16 deco_104_port_b_cb()
 {
-	return (DrvInputs[1] & ~8) | deco16_vblank;
+	return SEK_STABLE_READ(), ((DrvInputs[1] & ~8) | deco16_vblank);
 }
 
 static UINT16 deco_104_port_c_cb()
@@ -1111,6 +1120,7 @@ static INT32 CninjaInit()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x040000, 0x100000, 0x200000, 0x400000, 0x000100);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1204,6 +1214,7 @@ static INT32 CninjaInit()
 	BurnYM2151SetInterleave(117); // "BurnYM2151Render()" called this many times per frame
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0x400000, NULL, 0);
 
 	DrvDoReset();
 
@@ -1214,6 +1225,7 @@ static INT32 EdrandyInit()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x040000, 0x100000, 0x200000, 0xa00000, 0x000100);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1311,6 +1323,7 @@ static INT32 EdrandyInit()
 	BurnYM2203SetAllRoutes(0, 0.60, BURN_SND_ROUTE_BOTH);
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0xa00000, NULL, 0);
 
 	DrvDoReset();
 
@@ -1321,6 +1334,7 @@ static INT32 MutantfInit()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x140000, 0x100000, 0x200000, 0xa00000, 0x080000);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1430,6 +1444,7 @@ static INT32 MutantfInit()
 	BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_2, 0.45, BURN_SND_ROUTE_RIGHT);
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0xa00000, DrvGfxROM4, 0x080000);
 
 	DrvDoReset();
 
@@ -1440,6 +1455,7 @@ static INT32 CninjablInit()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x200000, 0x200000, 0x300000, 0xa00000, 0x100000);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1540,6 +1556,7 @@ static INT32 StoneageInit()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x040000, 0x100000, 0x200000, 0x400000, 0x000100);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1644,6 +1661,7 @@ static INT32 StoneageInit()
 	BurnYM2151SetIrqHandler(&DrvYM2151IrqHandler);
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0x400000, NULL, 0);
 
 	DrvDoReset();
 
@@ -1654,6 +1672,7 @@ static INT32 Robocop2Init()
 {
 	BurnSetRefreshRate(58.00);
 
+	DrvGfxLen(0x040000, 0x200000, 0x300000, 0x600000, 0x100000);
 	AllMem = NULL;
 	MemIndex();
 	INT32 nLen = MemEnd - (UINT8 *)0;
@@ -1762,6 +1781,7 @@ static INT32 Robocop2Init()
 	BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_2, 0.45, BURN_SND_ROUTE_RIGHT);
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0x600000, NULL, 0);
 
 	DrvDoReset();
 
@@ -2041,6 +2061,7 @@ static void mutantf_draw_sprites(UINT8 *ram, UINT8 *gfx, INT32 colbank, INT32 gf
 
 static INT32 CninjaDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		deco16_palette_recalculate(DrvPalette, DrvPalRAM);
 		DrvRecalc = 0;
@@ -2095,10 +2116,14 @@ static INT32 CninjablDraw()
 	return 0;
 }
 
-static INT32 lastline;
+static INT32 lastline = -1;		// -1: fuera de la imagen
 
 static INT32 EdrandyStartDraw()
 {
+	lastline = -1;
+	if (!pBurnDraw) return 0;		// PS2: esta imagen no se dibuja
+	PS2GsGenBegin();
+
 	deco16_clear_prio_map();
 
 	BurnTransferClear();
@@ -2110,7 +2135,7 @@ static INT32 EdrandyStartDraw()
 
 static INT32 EdrandyDrawScanline(INT32 line)
 {
-	if (line > nScreenHeight) return 0;
+	if (line > nScreenHeight || lastline < 0) return 0;
 
 	deco16_pf12_update();
 	deco16_pf34_update();
@@ -2126,6 +2151,9 @@ static INT32 EdrandyDrawScanline(INT32 line)
 
 static INT32 EdrandyDraw()
 {
+	if (lastline < 0) { EdrandyStartDraw(); EdrandyDrawScanline(nScreenHeight); }	// redibujar fuera del fotograma
+	lastline = -1;
+
 //	if (DrvRecalc) {
 		deco16_palette_recalculate(DrvPalette, DrvPalRAM);
 		DrvRecalc = 0;
@@ -2142,6 +2170,10 @@ static INT32 EdrandyDraw()
 
 static INT32 Robocop2StartDraw()
 {
+	lastline = -1;
+	if (!pBurnDraw) return 0;		// PS2: esta imagen no se dibuja
+	PS2GsGenBegin();
+
 	deco16_clear_prio_map();
 
 	BurnTransferClear(0x200);
@@ -2153,7 +2185,7 @@ static INT32 Robocop2StartDraw()
 
 static INT32 Robocop2DrawScanline(INT32 line)
 {
-	if (line > nScreenHeight) return 0;
+	if (line > nScreenHeight || lastline < 0) return 0;
 
 	deco16_pf12_update();
 	deco16_pf34_update();
@@ -2191,6 +2223,9 @@ static INT32 Robocop2DrawScanline(INT32 line)
 
 static INT32 Robocop2Draw()
 {
+	if (lastline < 0) { Robocop2StartDraw(); Robocop2DrawScanline(nScreenHeight); }	// redibujar fuera del fotograma
+	lastline = -1;
+
 //	if (DrvRecalc) {
 		deco16_palette_recalculate(DrvPalette, DrvPalRAM);
 		DrvRecalc = 0;
@@ -2208,6 +2243,7 @@ static INT32 Robocop2Draw()
 
 static INT32 MutantfDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		deco16_palette_recalculate(DrvPalette, DrvPalRAM);
 		DrvRecalc = 0;
@@ -2244,6 +2280,28 @@ static INT32 MutantfDraw()
 	return 0;
 }
 
+// PS2: el 68000 corre varias lineas seguidas. Si por el camino programa una interrupcion
+// de linea que cae dentro del tramo, se corta ahi y se atiende en su sitio.
+static void DrvRun68K(INT32 i, INT32 nLineCyc, INT32 *pDone, void (*pLine)(INT32))
+{
+	const INT32 nEnd = (i + 1) * nLineCyc;
+	while (*pDone < nEnd) {
+		const INT32 t = irq_timer;
+		const INT32 hit = pLine && t >= 0 && t < i && *pDone < (t + 1) * nLineCyc;
+		const INT32 nTo = hit ? (t + 1) * nLineCyc : nEnd;
+		*pDone += SekRun(nTo - *pDone);
+		if (hit && irq_timer == t && *pDone >= nTo) {
+			pLine(t);
+			SekSetIRQLine((irq_mask & 0x10) ? 3 : 4, CPU_IRQSTATUS_ACK);
+			irq_timer = -1;
+		}
+	}
+}
+#define DRV_SKIP_LINE(i, special) ((i) != nInterleave - 1 && ((i) + 1) % 16 && (i) != irq_timer && !(special))
+static void CninjaLine(INT32) { }
+static void EdrandyLine(INT32 i) { if (i >= 8 && i < 248) EdrandyDrawScanline(i - 8); }
+static void Robocop2Line(INT32 i) { if (i >= 8 && i < 248) Robocop2DrawScanline(i - 8); }
+
 static INT32 CninjaFrame()
 {
 	if (DrvReset) {
@@ -2273,7 +2331,8 @@ static INT32 CninjaFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (DRV_SKIP_LINE(i, i == 206)) continue;
+		DrvRun68K(i, nCyclesTotal[0] / nInterleave, &nCyclesDone[0], CninjaLine);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 		if (irq_timer == i) {
@@ -2282,8 +2341,8 @@ static INT32 CninjaFrame()
 		}
 		if (i == 206) deco16_vblank = 0x08;
 		
-		if (pBurnSoundOut && i&1) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 2);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;
@@ -2349,7 +2408,8 @@ static INT32 EdrandyFrame()
 			SekSetIRQLine((irq_mask & 0x10) ? 3 : 4, CPU_IRQSTATUS_ACK);
 			irq_timer = -1;
 		}
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (DRV_SKIP_LINE(i, irq_timer == i + 1 || i == 247 || i == 248)) continue;
+		DrvRun68K(i, nCyclesTotal[0] / nInterleave, &nCyclesDone[0], EdrandyLine);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 		if (i == 248) {
@@ -2358,8 +2418,8 @@ static INT32 EdrandyFrame()
 			deco16_vblank = 0x08;
 		}
 
-		if (pBurnSoundOut && i%4 == 3) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 4);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;
@@ -2420,7 +2480,8 @@ static INT32 Robocop2Frame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (DRV_SKIP_LINE(i, i == 8 || i == 248)) continue;
+		DrvRun68K(i, nCyclesTotal[0] / nInterleave, &nCyclesDone[0], Robocop2Line);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 		if (irq_timer == i) {
@@ -2438,8 +2499,8 @@ static INT32 Robocop2Frame()
 			deco16_vblank = 0x08;
 		}
 
-		if (pBurnSoundOut && i%8 == 7) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 8);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;
@@ -2499,13 +2560,14 @@ static INT32 MutantfFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
-		nCyclesDone[1] += h6280Run(nCyclesTotal[1] / nInterleave);
+		if (DRV_SKIP_LINE(i, i == 240)) continue;
+		DrvRun68K(i, nCyclesTotal[0] / nInterleave, &nCyclesDone[0], NULL);
+		nCyclesDone[1] += h6280Run((i + 1) * (nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
 		if (i == 240) deco16_vblank = 0x08;
 		
-		if (pBurnSoundOut && i%4 == 3) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 4);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

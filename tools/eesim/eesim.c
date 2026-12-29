@@ -87,7 +87,7 @@ static In dec(u32 w){ In i; memset(&i,0,sizeof i); i.raw=w; int op=w>>26, fu=w&6
   return i; }
 /* ---- servicios para el programa de prueba (syscall con v1=0x7Fxx) ---- */
 static const char *romdir; static char **gargv; static int gargc; static u8 *rf[256]; static u32 rl[256], rc[256]; static int nrf;
-static void scan(void){ DIR*d=opendir(romdir); struct dirent*e; while(d&&(e=readdir(d))){ if(e->d_name[0]=='.')continue; char p[600]; snprintf(p,600,"%s/%s",romdir,e->d_name); FILE*f=fopen(p,"rb"); if(!f)continue; fseek(f,0,2); long l=ftell(f); rewind(f); rf[nrf]=malloc(l+1); rl[nrf]=fread(rf[nrf],1,l,f); rc[nrf]=crc32(0,rf[nrf],l); fclose(f); nrf++; } }
+static void scan(void){ DIR*d=opendir(romdir); struct dirent*e; while(d&&(e=readdir(d))){ if(e->d_name[0]=='.')continue; char p[600]; snprintf(p,600,"%s/%s",romdir,e->d_name); FILE*f=fopen(p,"rb"); if(!f)continue; fseek(f,0,2); long l=ftell(f); rewind(f); rf[nrf]=malloc(l+1); rl[nrf]=fread(rf[nrf],1,l,f); rc[nrf]=crc32(0,rf[nrf],l); { unsigned v_; if(sscanf(e->d_name,"crc_%x",&v_)==1) rc[nrf]=v_; } fclose(f); nrf++; } }
 static int fcmp(const void*a,const void*b){ const Fn*x=a,*y=b; u64 p=x->ex+x->im+x->dm+x->br+x->dep,q=y->ex+y->im+y->dm+y->br+y->dep; return p<q?1:p>q?-1:0; }
 static u64 c0; static void stats_reset(void){ T_im=T_dm=T_br=T_dep=N_im=N_dm=N_wb=N_mp=0; ninst=0; c0=cyc; if(pcst) memset(pcst,0,4*((cend-cbase)>>2)); for(int i=0;i<nfn;i++){ fn[i].ex=fn[i].im=fn[i].dm=fn[i].br=fn[i].dep=fn[i].calls=fn[i].nim=fn[i].ndm=0; } }
 static void report(int nf){ double k=294912.0*nf; Fn*g=malloc(sizeof(Fn)*nfn); memcpy(g,fn,sizeof(Fn)*nfn); qsort(g,nfn,sizeof(Fn),fcmp);
@@ -102,6 +102,7 @@ static void sys(void){ u32 n=(u32)R[3]; s64 r=0; u32 a=(u32)R[4],b=(u32)R[5],c=(
    case 0x7F04: strcpy((char*)P(a),gargv[2]); break;
    case 0x7F05: timing=a; break;
    case 0x7F06: stats_reset(); break; case 0x7F07: report(a); break;
+   case 0x7F09: { static FILE*sf; if(!sf) sf=fopen("/tmp/ee.raw","wb"); fwrite(P(a),1,b,sf); fflush(sf); r=0; } break;
    case 0x7F08: { FILE*f=fopen((char*)P(a),"wb"); fwrite(P(b),1,c,f); fclose(f);} break;
    case 0x3E: r=0x01ff0000; break;
    default: { static u8 seen[256]; if((s32)n<0)n=-n; if(n<256&&!seen[n]){seen[n]=1; fprintf(stderr,"[syscall %u]\n",n);} r=(n==0x40||n==0x41)?1:a; } }

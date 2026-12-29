@@ -1,5 +1,6 @@
 #include "burnint.h"
 #include "arm_intf.h"
+#include "ps2_idle.h"
 
 //#define DEBUG_LOG
 
@@ -15,7 +16,8 @@
 #define WRITE	1
 #define FETCH	2
 
-static UINT8 **membase[3]; // 0 read, 1, write, 2 opcode
+UINT8 **ArmMemBase[3]; // 0 read, 1, write, 2 opcode	(PS2: arm.cpp lee las instrucciones directamente)
+#define membase ArmMemBase
 
 static void (*pWriteLongHandler)(UINT32, UINT32  ) = NULL;
 static void (*pWriteByteHandler)(UINT32, UINT8 ) = NULL;
@@ -63,6 +65,12 @@ void ArmOpen(INT32)
 void ArmClose()
 {
 
+}
+
+UINT8 *ArmMem16[512];		// PS2: ver ArmMapWrite16
+void ArmMapWrite16(UINT8 *src, INT32 start, INT32 finish)
+{
+	for (INT32 a = start; a <= finish && a < 0x200000; a += 0x1000) ArmMem16[a >> 12] = src ? src + ((a - start) >> 1) : NULL;
 }
 
 void ArmMapMemory(UINT8 *src, INT32 start, INT32 finish, INT32 type)
@@ -131,11 +139,12 @@ void ArmWriteByte(UINT32 addr, UINT8 data)
 #endif
 
 	if (membase[WRITE][addr >> PAGE_SHIFT] != NULL) {
-		membase[WRITE][addr >> PAGE_SHIFT][addr & PAGE_BYTE_AND] = data;
+		PS2_IDLE_RAMWRITE(&membase[WRITE][addr >> PAGE_SHIFT][addr & PAGE_BYTE_AND], data);
 		return;
 	}
 
 	if (pWriteByteHandler) {
+		ps2cpu_wcount++;
 		pWriteByteHandler(addr, data);
 	}
 }
@@ -153,11 +162,23 @@ void ArmWriteLong(UINT32 addr, UINT32 data)
 #endif
 
 	if (membase[WRITE][addr >> PAGE_SHIFT] != NULL) {
-		*((UINT32*)(membase[WRITE][addr >> PAGE_SHIFT] + (addr & PAGE_LONG_AND))) = BURN_ENDIAN_SWAP_INT32(data);
+		UINT32 *p = (UINT32*)(membase[WRITE][addr >> PAGE_SHIFT] + (addr & PAGE_LONG_AND));
+		const UINT32 v = BURN_ENDIAN_SWAP_INT32(data), c = *p ^ v;
+		if (c) {	// PS2: se apunta lo que cambia para detectar las esperas
+			if (ps2idle_logn <= PS2IDLE_LOG) for (INT32 k = 0; k < 4; k++) if ((c >> (k * 8)) & 0xff) PS2IdleLog((UINT8*)p + k);
+			*p = v;
+		}
+		return;
+	}
+
+	if (addr < 0x200000 && ArmMem16[addr >> 12]) {
+		ps2cpu_wcount++;
+		*(UINT16*)(ArmMem16[addr >> 12] + ((addr & 0xffc) >> 1)) = BURN_ENDIAN_SWAP_INT16(data);
 		return;
 	}
 
 	if (pWriteLongHandler) {
+		ps2cpu_wcount++;
 		pWriteLongHandler(addr, data);
 	}
 }
@@ -180,7 +201,10 @@ UINT8 ArmReadByte(UINT32 addr)
 	}
 
 	if (pReadByteHandler) {
-		return pReadByteHandler(addr);
+		ps2_hwread_stable = 0;
+		UINT8 r = pReadByteHandler(addr);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 
 	return 0;
@@ -203,7 +227,10 @@ UINT32 ArmReadLong(UINT32 addr)
 	}
 
 	if (pReadLongHandler) {
-		return pReadLongHandler(addr);
+		ps2_hwread_stable = 0;
+		UINT32 r = pReadLongHandler(addr);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;
+		return r;
 	}
 
 	return 0;
@@ -299,6 +326,7 @@ void ArmInit(INT32 /*CPU*/) // only one cpu supported
 	DebugCPU_ARMInitted = 1;
 	
 	for (INT32 i = 0; i < 3; i++) {
+		memset (ArmMem16, 0, sizeof(ArmMem16));
 		membase[i] = (UINT8**)malloc(PAGE_COUNT * sizeof(UINT8**));
 		memset (membase[i], 0, PAGE_COUNT * sizeof(UINT8**));
 	}
@@ -314,6 +342,7 @@ void ArmInit(INT32 /*CPU*/) // only one cpu supported
 	ArmSpeedHackAddress = ~0;
 }
 
+void ArmDecFree();
 void ArmExit()
 {
 #if defined FBA_DEBUG
@@ -322,6 +351,7 @@ void ArmExit()
 
 	if (!DebugCPU_ARMInitted) return;
 
+	ArmDecFree();
 	for (INT32 i = 0; i < 3; i++) {
 		if (membase[i]) {
 			free (membase[i]);

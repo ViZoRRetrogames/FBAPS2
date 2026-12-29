@@ -241,7 +241,7 @@ static UINT16 inputs_read()
 
 static UINT16 system_read()
 {
-	return (DrvInputs[1] & 7) | deco16_vblank;
+	return SEK_STABLE_READ(), ((DrvInputs[1] & 7) | deco16_vblank);
 }
 
 static UINT16 dips_read()
@@ -706,16 +706,17 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
-		nCyclesDone[1] += h6280Run(nCyclesTotal[1] / nInterleave);
+		if (i != 248 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
+		nCyclesDone[1] += h6280Run((i + 1) * (nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
 		if (i == 248) {
 			SekSetIRQLine(6, CPU_IRQSTATUS_AUTO);
 			deco16_vblank = 0x08;
 		}
 
-		if (pBurnSoundOut && i%8 == 7) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 8);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

@@ -191,6 +191,26 @@ static void YM2612UpdateNormal(INT16* pSoundBuf, INT32 nSegmentEnd)
 		pYM2612Buffer[3] = pBuffer + 4 + 3 * 4096;
 	}
 
+	// PS2: lo habitual es que todo salga por los dos lados: una sola suma por muestra
+	{
+		INT32 both = 1;
+		for (i = 0; i < nNumChips * 2; i++) if ((YM2612RouteDirs[i] & BURN_SND_ROUTE_BOTH) != BURN_SND_ROUTE_BOTH) both = 0;
+		if (both) {
+			const float v0 = YM2612Volumes[0], v1 = YM2612Volumes[1], v2 = YM2612Volumes[2], v3 = YM2612Volumes[3];
+			const INT16 *b0 = pYM2612Buffer[0], *b1 = pYM2612Buffer[1], *b2 = pYM2612Buffer[2], *b3 = pYM2612Buffer[3];
+			for (INT32 n = nFractionalPosition; n < nSegmentLength; n++) {
+				INT32 v = (INT32)(b0[n] * v0) + (INT32)(b1[n] * v1);
+				if (nNumChips > 1) v += (INT32)(b2[n] * v2) + (INT32)(b3[n] * v3);
+				v = BURN_SND_CLIP(v);
+				if (bYM2612AddSignal) {
+					pSoundBuf[(n << 1) + 0] = BURN_SND_CLIP(pSoundBuf[(n << 1) + 0] + v);
+					pSoundBuf[(n << 1) + 1] = BURN_SND_CLIP(pSoundBuf[(n << 1) + 1] + v);
+				} else pSoundBuf[(n << 1) + 0] = pSoundBuf[(n << 1) + 1] = v;
+			}
+			nFractionalPosition = nSegmentLength;
+		}
+	}
+
 	for (INT32 n = nFractionalPosition; n < nSegmentLength; n++) {
 		INT32 nLeftSample = 0, nRightSample = 0;
 

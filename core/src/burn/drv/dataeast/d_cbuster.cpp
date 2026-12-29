@@ -6,6 +6,7 @@
 #include "h6280_intf.h"
 #include "bitswap.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "msm6295.h"
 #include "timer.h"
 #include "burn_ym2203.h"
@@ -192,7 +193,7 @@ static UINT16 __fastcall cbuster_main_read_word(UINT32 address)
 
 		case 0xbc006:
 		case 0xbc007:
-			return (DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08));
 	}
 
 	return 0;
@@ -223,7 +224,7 @@ static UINT8 __fastcall cbuster_main_read_byte(UINT32 address)
 
 		case 0xbc006:
 		case 0xbc007:
-			return (DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08));
 	}
 
 	return 0;
@@ -430,6 +431,7 @@ static INT32 DrvInit()
 	deco16_music_tempofix = 1;
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0x400000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -550,6 +552,7 @@ static void draw_sprites(INT32 pri)
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		DrvPaletteRecalc();
 		DrvRecalc = 0;
@@ -558,9 +561,7 @@ static INT32 DrvDraw()
 	deco16_pf12_update();
 	deco16_pf34_update();
 
-	for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
-		pTransDraw[i] = 0x100;
-	}
+	BurnTransferClear((UINT16)0x100);
 
 	if (nBurnLayer & 1) deco16_draw_layer(3, pTransDraw, DECO16_LAYER_OPAQUE);
 
@@ -611,13 +612,14 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (i != 206 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 
 		if (i == 206) deco16_vblank = 0x08;
 
-		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
+		if (pBurnSoundOut) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);

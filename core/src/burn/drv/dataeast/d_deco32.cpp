@@ -6,6 +6,7 @@
 #include "h6280_intf.h"
 #include "z80_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "deco146.h"
 #include "msm6295.h"
 #include "burn_ym2151.h"
@@ -967,6 +968,24 @@ static void fghthist_write_long(UINT32 address, UINT32 data)
 		return; // nop;
 	}
 
+	// PS2: casi todo son estas memorias de 16 bits; se va directo por la pagina
+	{
+		UINT8 *p = NULL;
+		switch (address >> 13) {
+			case 0x170000 >> 13: p = DrvSprRAM2; break;
+			case 0x178000 >> 13: p = DrvSprRAM; break;
+			case 0x182000 >> 13: p = deco16_pf_ram[0]; break;
+			case 0x184000 >> 13: p = deco16_pf_ram[1]; break;
+			case 0x192000 >> 13: p = deco16_pf_rowscroll[0]; break;
+			case 0x194000 >> 13: p = deco16_pf_rowscroll[1]; break;
+			case 0x1c2000 >> 13: p = deco16_pf_ram[2]; break;
+			case 0x1c4000 >> 13: p = deco16_pf_ram[3]; break;
+			case 0x1d2000 >> 13: p = deco16_pf_rowscroll[2]; break;
+			case 0x1d4000 >> 13: p = deco16_pf_rowscroll[3]; break;
+		}
+		if (p) { *(UINT16*)(p + ((address & 0x1ffc) >> 1)) = data; return; }
+	}
+
 	Write16Long(DrvSprRAM2,				0x170000, 0x171fff) // 16-bit - nslasher
 
 	Write16Long(DrvSprRAM,				0x178000, 0x179fff) // 16-bit
@@ -1047,6 +1066,18 @@ static UINT8 fghthist_read_byte(UINT32 address)
 	return 0;
 }
 
+// PS2: las memorias de 16 bits se escriben sin pasar por la funcion de arriba
+static void fghthist_map16()
+{
+	ArmMapWrite16(DrvSprRAM2,				0x170000, 0x171fff);
+	ArmMapWrite16(DrvSprRAM,				0x178000, 0x179fff);
+	for (INT32 i = 0; i < 4; i++) {
+		const INT32 base = (i & 2) ? 0x1c2000 : 0x182000, k = (i & 1) * 0x2000;
+		ArmMapWrite16(deco16_pf_ram[i],			base + k, base + k + 0x1fff);
+		ArmMapWrite16(deco16_pf_rowscroll[i],	base + 0x10000 + k, base + 0x10000 + k + 0x1fff);
+	}
+}
+
 static UINT32 fghthist_read_long(UINT32 address)
 {
 //	bprintf (0, _T("RL: %5.5x\n"), address);
@@ -1072,9 +1103,11 @@ static UINT32 fghthist_read_long(UINT32 address)
 	switch (address & ~3)
 	{
 		case 0x120020:
+			SEK_STABLE_READ();	// mandos y vblank: no cambian dentro de un trozo
 			return DrvInputs[0];
 
 		case 0x120024:
+			SEK_STABLE_READ();
 			return (DrvInputs[1] & ~0x10) | ((deco16_vblank) ? 0x10 : 0);
 
 		case 0x120028:
@@ -1550,15 +1583,20 @@ static INT32 fghthist_bank_callback(const INT32 data)
 	return bank * 0x1000;
 }
 
+struct Deco32SprTile { UINT16 code; INT16 x, y; UINT8 colour, flags, layer, used; };
+#define DECO32_MAXSPR	3072
+static Deco32SprTile *d32spr = NULL;	// PS2: ver deco32_sprite_tile
+
 static INT32 FghthistCommonInit(INT32 z80_sound, UINT32 speedhack)
 {
 	game_select = 1;
 	speedhack_address = speedhack;
 
-	gfxlen[0] = 0x200000;
-	gfxlen[1] = 0x200000;
-	gfxlen[2] = 0x200000;
-	gfxlen[3] = 0x1000000;
+	// PS2: graficos a 4 bits por pixel, la mitad de memoria
+	gfxlen[0] = 0x100000;
+	gfxlen[1] = 0x100000;
+	gfxlen[2] = 0x100000;
+	gfxlen[3] = 0x800000;
 	gfxlen[4] = 0;
 	sndlen[0] = 0x080000;
 	sndlen[1] = 0x080000;
@@ -1576,26 +1614,25 @@ static INT32 FghthistCommonInit(INT32 z80_sound, UINT32 speedhack)
 
 		if (BurnLoadRom(DrvHucROM,		  2, 1)) return 1;
 
-		if (BurnLoadRom(DrvGfxROM1,		  3, 1)) return 1;
+		// las casillas se preparan usando de paso el sitio de los sprites
+		if (BurnLoadRom(DrvGfxROM3,		  3, 1)) return 1;
+		deco56_decrypt_gfx(DrvGfxROM3, 0x100000);
+		deco16_tile_decode_packed(DrvGfxROM3, DrvGfxROM0, 0x0100000, 1);
+		deco16_tile_decode_packed(DrvGfxROM3, DrvGfxROM1, 0x0100000, 0);
 
-		if (BurnLoadRom(DrvGfxROM2,		  4, 1)) return 1;
+		if (BurnLoadRom(DrvGfxROM3,		  4, 1)) return 1;
+		deco74_decrypt_gfx(DrvGfxROM3, 0x100000);
+		deco16_tile_decode_packed(DrvGfxROM3, DrvGfxROM2, 0x0100000, 0);
 
 		if (BurnLoadRom(DrvGfxROM3 + 0x000000,	  5, 2)) return 1;
 		if (BurnLoadRom(DrvGfxROM3 + 0x000001,	  6, 2)) return 1;
 		if (BurnLoadRom(DrvGfxROM3 + 0x400000,	  7, 2)) return 1;
 		if (BurnLoadRom(DrvGfxROM3 + 0x400001,	  8, 2)) return 1;
+		deco16_sprite_decode_packed(DrvGfxROM3, 0x800000);
 
 		if (BurnLoadRom(DrvSndROM0 + 0x000000,	  9, 1)) return 1;
 
 		if (BurnLoadRom(DrvSndROM1 + 0x000000,	 10, 1)) return 1;
-	
-		deco56_decrypt_gfx(DrvGfxROM1, 0x100000);
-		deco74_decrypt_gfx(DrvGfxROM2, 0x100000);
-
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM0, 0x0100000, 1);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM1, 0x0100000, 0);
-		deco16_tile_decode(DrvGfxROM2, DrvGfxROM2, 0x0100000, 0);
-		deco16_sprite_decode(DrvGfxROM3, 0x800000);
 	}
 
 	ArmInit(0);
@@ -1621,6 +1658,8 @@ static INT32 FghthistCommonInit(INT32 z80_sound, UINT32 speedhack)
 	deco_146_104_set_use_magic_read_address_xor(1);
 
 	deco16Init(0, 0, 1);
+	fghthist_map16();	// necesita la memoria del chip deco16
+	deco16_set_packed(7, DrvGfxROM3, NULL);
 	deco16_set_graphics(DrvGfxROM0, 0x100000 * 2, DrvGfxROM1, 0x100000 * 2, DrvGfxROM2, 0x100000 * 2);
 	deco16_set_color_base(0, 0x000);
 	deco16_set_color_base(1, 0x100);
@@ -1645,6 +1684,7 @@ static INT32 FghthistCommonInit(INT32 z80_sound, UINT32 speedhack)
 	}
 
 	GenericTilesInit();
+	deco16GsInit(0x800, DrvGfxROM3, 0x1000000, NULL, 0);
 
 	DrvDoReset();
 
@@ -1828,11 +1868,13 @@ static INT32 NslasherCommonInit(INT32 has_z80, UINT32 speedhack)
 	speedhack_address = speedhack;
 	GenericTilesInit(); // for allocating memory for pTempDraw;
 
-	gfxlen[0] = 0x400000;
-	gfxlen[1] = 0x400000;
-	gfxlen[2] = 0x400000;
-	gfxlen[3] = 0x1000000;
-	gfxlen[4] = 0x200000;
+	// PS2: casillas y segundos sprites a 4 bits por pixel; los primeros son de 5 bits
+	// y ocupan 10 MB (antes se reservaban 16)
+	gfxlen[0] = 0x200000;
+	gfxlen[1] = 0x200000;
+	gfxlen[2] = 0x200000;
+	gfxlen[3] = 0xa00000;
+	gfxlen[4] = 0x100000;
 	sndlen[0] = 0x080000;
 	sndlen[1] = 0x080000;
 	sndlen[2] = 0;
@@ -1849,22 +1891,7 @@ static INT32 NslasherCommonInit(INT32 has_z80, UINT32 speedhack)
 
 		if (BurnLoadRom(DrvHucROM,		  2, 1)) return 1;
 
-		if (BurnLoadRom(DrvGfxROM1,		  3, 1)) return 1;
-
-		if (BurnLoadRom(DrvGfxROM2,		  4, 1)) return 1;
-
-		{
-			UINT8 *tmp = DrvGfxROM0;
-			memcpy (tmp + 0x000000, DrvGfxROM1 + 0x080000, 0x080000);
-			memcpy (DrvGfxROM1 + 0x080000, DrvGfxROM1 + 0x100000, 0x080000);
-			memcpy (DrvGfxROM1 + 0x100000, tmp + 0x000000, 0x080000);
-
-			memcpy (tmp + 0x000000, DrvGfxROM2 + 0x080000, 0x080000);
-			memcpy (DrvGfxROM2 + 0x080000, DrvGfxROM2 + 0x100000, 0x080000);
-			memcpy (DrvGfxROM2 + 0x100000, tmp + 0x000000, 0x080000);
-		}
-
-		{
+		{	// los sprites primero: usan de paso el sitio de las casillas (4 MB)
 			if (BurnLoadRom(DrvGfxROM0 + 0x000001,	  5, 2)) return 1;
 			if (BurnLoadRom(DrvGfxROM0 + 0x000000,	  6, 2)) return 1;
 
@@ -1888,21 +1915,36 @@ static INT32 NslasherCommonInit(INT32 has_z80, UINT32 speedhack)
 			nslasher_sprite_decode(DrvGfxROM0, DrvGfxROM3 + 0x800000, 0x100000, 0);
 		}
 
+		for (INT32 k = 0; k < 2; k++)
+		{	// casillas: la ROM se carga en un sitio que todavia no se usa
+			UINT8 *raw = k ? DrvGfxROM4 /* + sonido: 2 MB */ : DrvGfxROM2, *tmp = k ? NULL : DrvGfxROM0;
+			UINT8 *mem = NULL;
+			if (tmp == NULL) tmp = mem = (UINT8*)BurnMalloc(0x80000);
+			if (tmp == NULL) return 1;
+			if (BurnLoadRom(raw, 3 + k, 1)) return 1;
+			memcpy (tmp, raw + 0x080000, 0x080000);
+			memcpy (raw + 0x080000, raw + 0x100000, 0x080000);
+			memcpy (raw + 0x100000, tmp, 0x080000);
+			if (mem) BurnFree(mem);
+			if (k == 0) {
+				deco56_decrypt_gfx(raw, 0x200000);
+				deco16_tile_decode_packed(raw, DrvGfxROM0, 0x0200000, 1);
+				deco16_tile_decode_packed(raw, DrvGfxROM1, 0x0200000, 0);
+			} else {
+				deco74_decrypt_gfx(raw, 0x200000);
+				deco16_tile_decode_packed(raw, DrvGfxROM2, 0x0200000, 0);
+			}
+		}
+
 		if (BurnLoadRom(DrvGfxROM4 + 0x000000,	 11, 2)) return 1;
 		if (BurnLoadRom(DrvGfxROM4 + 0x000001,	 12, 2)) return 1;
+		deco16_sprite_decode_packed(DrvGfxROM4, 0x100000);
 
 		if (BurnLoadRom(DrvSndROM0 + 0x000000,	 13, 1)) return 1;
 
 		if (BurnLoadRom(DrvSndROM1 + 0x000000,	 14, 1)) return 1;
-		
-		deco156_decrypt(DrvARMROM, 0x100000);
-		deco56_decrypt_gfx(DrvGfxROM1, 0x200000);
-		deco74_decrypt_gfx(DrvGfxROM2, 0x200000);
 
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM0, 0x0200000, 1);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM1, 0x0200000, 0);
-		deco16_tile_decode(DrvGfxROM2, DrvGfxROM2, 0x0200000, 0);
-		deco16_sprite_decode(DrvGfxROM4, 0x100000);
+		deco156_decrypt(DrvARMROM, 0x100000);
 	}
 
 	ArmInit(0);
@@ -1927,6 +1969,8 @@ static INT32 NslasherCommonInit(INT32 has_z80, UINT32 speedhack)
 	deco_146_104_set_interface_scramble_interleave();
 
 	deco16Init(0, 0, 1);
+	fghthist_map16();	// necesita la memoria del chip deco16
+	deco16_set_packed(7, NULL, DrvGfxROM4);
 	deco16_set_graphics(DrvGfxROM0, 0x200000 * 2, DrvGfxROM1, 0x200000 * 2, DrvGfxROM2, 0x200000 * 2);
 	deco16_set_color_base(0, 0x000);
 	deco16_set_color_base(1, 0x100);
@@ -1947,6 +1991,12 @@ static INT32 NslasherCommonInit(INT32 has_z80, UINT32 speedhack)
 		deco16SoundInit(DrvHucROM, DrvHucRAM, 3580000, 0, DrvYM2151WritePort, 0.42, 1006875, 1.00, 2013750, 0.35);
 		BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_1, 0.80, BURN_SND_ROUTE_LEFT);
 		BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_2, 0.80, BURN_SND_ROUTE_RIGHT);
+	}
+
+	deco16GsInit(0x800, NULL, 0, DrvGfxROM4, 0x200000);
+	if (nPS2GsGen) {
+		PS2GsSetBank5(3, DrvGfxROM3, 0xa00000 / 256);
+		d32spr = (Deco32SprTile*)BurnMalloc(DECO32_MAXSPR * sizeof(Deco32SprTile));
 	}
 
 	DrvDoReset();
@@ -2106,6 +2156,7 @@ static INT32 TattassCommonInit(INT32 has_z80, UINT32 speedhack)
 	deco_146_104_set_interface_scramble_interleave();
 
 	deco16Init(0, 0, 1);
+	fghthist_map16();	// necesita la memoria del chip deco16
 	deco16_set_graphics(DrvGfxROM0, 0x200000 * 2, DrvGfxROM1, 0x200000 * 2, DrvGfxROM2, 0x200000 * 2);
 	deco16_set_color_base(0, 0x000);
 	deco16_set_color_base(1, 0x100);
@@ -2336,6 +2387,7 @@ static INT32 DrvExit()
 	}
 
 	BurnFree (AllMem);
+	if (d32spr) { BurnFree(d32spr); d32spr = NULL; }
 
 	raster1_irq_cb = NULL;
 	raster2_irq_cb = NULL;
@@ -2350,10 +2402,17 @@ static INT32 DrvExit()
 	return 0;
 }
 
+static INT32 DrvPalNew = 1;
 static void DrvPaletteUpdate()
 {
 	UINT32 *p = (UINT32*)DrvPalBuf;
 	UINT32 *s = (UINT32*)DrvAceRAM;
+
+	// PS2: si no ha cambiado nada no se vuelve a calcular
+	static UINT32 last[0x800], lastace[6]; static UINT32 *lastpal = NULL; static INT32 lastkey = -1;
+	const INT32 key = (has_ace << 8) | nBurnBpp;
+	if (!DrvPalNew && lastpal == DrvPalette && lastkey == key && !memcmp(last, p, sizeof(last)) && (!has_ace || !memcmp(lastace, s + 0x20, sizeof(lastace)))) return;
+	memcpy(last, p, sizeof(last)); memcpy(lastace, s + 0x20, sizeof(lastace)); lastpal = DrvPalette; lastkey = key; DrvPalNew = 0;
 
 	UINT8 ptr = s[0x20];
 	UINT8 ptg = s[0x21];
@@ -2391,6 +2450,33 @@ static INT32 (*m_col_cb)(INT32) = NULL;
 extern int counter; // dink debug stuff, to be removed when driver 100%.  (or slightly less)
 #endif
 
+// PS2: una casilla de sprite de las placas que mezclan dos capas de sprites. Con el GS
+// se apunta en una lista, porque el orden final depende de la prioridad de cada una.
+static INT32 d32spr_n = 0;
+
+static void deco32_sprite_tile(UINT16 *bitmap, INT32 code, INT32 x, INT32 y, INT32 colour, INT32 shift, INT32 colbase, UINT8 *gfx, INT32 fx, INT32 fy, INT32 layer)
+{
+	if (x <= -16 || y <= -16 || x >= nScreenWidth || y >= nScreenHeight) return;
+	if (game_select == 2 && code * (layer ? 128 : 256) >= gfxlen[3 + layer]) return;	// no hay graficos ahi
+
+	if (PS2GsGenOn()) {
+		if (d32spr == NULL || d32spr_n >= DECO32_MAXSPR) return;
+		Deco32SprTile *t = &d32spr[d32spr_n++];
+		t->code = code; t->x = x; t->y = y; t->colour = colour; t->flags = (fx ? PS2GS_FLIPX : 0) | (fy ? PS2GS_FLIPY : 0); t->layer = layer;
+		return;
+	}
+
+	UINT8 *u = deco16_unpack_sprite(gfx, code);
+	if (u) { gfx = u; code = 0; }
+	if (fy) {
+		if (fx) Render16x16Tile_Mask_FlipXY_Clip(bitmap, code, x, y, colour, shift, 0, colbase, gfx);
+		else Render16x16Tile_Mask_FlipY_Clip(bitmap, code, x, y, colour, shift, 0, colbase, gfx);
+	} else {
+		if (fx) Render16x16Tile_Mask_FlipX_Clip(bitmap, code, x, y, colour, shift, 0, colbase, gfx);
+		else Render16x16Tile_Mask_Clip(bitmap, code, x, y, colour, shift, 0, colbase, gfx);
+	}
+}
+
 static void draw_sprites_common(UINT16 *bitmap, UINT8* ram, UINT8 *gfx, INT32 colbase, INT32 /*transp*/, INT32 sizewords, bool invert_flip, INT32 m_raw_shift, INT32 m_alt_format, INT32 layerID )
 {
 	INT32 m_y_offset = 0;
@@ -2401,7 +2487,7 @@ static void draw_sprites_common(UINT16 *bitmap, UINT8* ram, UINT8 *gfx, INT32 co
 	INT32 bitmap_is_null = 0;
 
 	if (bitmap) {
-		memset (bitmap, 0, nScreenWidth * nScreenHeight * sizeof(UINT16));
+		if (!PS2GsGenOn()) memset (bitmap, 0, nScreenWidth * nScreenHeight * sizeof(UINT16));
 	} else {
 		bitmap_is_null = 1;
 		bitmap = pTransDraw;
@@ -2551,19 +2637,7 @@ static void draw_sprites_common(UINT16 *bitmap, UINT8* ram, UINT8 *gfx, INT32 co
 									if (m_pri_cb)
 										deco16_draw_prio_sprite(bitmap, gfx, (sprite - multi * inc)&0xffff, (colour<<m_raw_shift)+colbase, x,ypos, fx, fy, pri);
 									else
-										if (fy) {
-											if (fx) {
-												Render16x16Tile_Mask_FlipXY_Clip(bitmap, (sprite - multi * inc)&0xffff, x,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											} else {
-												Render16x16Tile_Mask_FlipY_Clip(bitmap, (sprite - multi * inc)&0xffff, x,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											}
-										} else{
-											if (fx) {
-												Render16x16Tile_Mask_FlipX_Clip(bitmap, (sprite - multi * inc)&0xffff, x,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											} else {
-												Render16x16Tile_Mask_Clip(bitmap, (sprite - multi * inc)&0xffff, x,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											}
-										}
+										deco32_sprite_tile(bitmap, (sprite - multi * inc)&0xffff, x,ypos, colour, m_raw_shift, colbase, gfx, fx, fy, layerID);
 								}
 
 								// double wing uses this flag
@@ -2572,19 +2646,7 @@ static void draw_sprites_common(UINT16 *bitmap, UINT8* ram, UINT8 *gfx, INT32 co
 									if (m_pri_cb)
 										deco16_draw_prio_sprite(bitmap, gfx, ((sprite - multi * inc)-mult2)&0xffff, (colour<<m_raw_shift)+colbase, !flipscreen ? x-16 : x+16,ypos, fx, fy, pri);
 									else
-										if (fy) {
-											if (fx) {
-												Render16x16Tile_Mask_FlipXY_Clip(bitmap, ((sprite - multi * inc)-mult2)&0xffff, !flipscreen ? x-16 : x+16,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											} else {
-												Render16x16Tile_Mask_FlipY_Clip(bitmap, ((sprite - multi * inc)-mult2)&0xffff, !flipscreen ? x-16 : x+16,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											}
-										} else{
-											if (fx) {
-												Render16x16Tile_Mask_FlipX_Clip(bitmap, ((sprite - multi * inc)-mult2)&0xffff, !flipscreen ? x-16 : x+16,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											} else {
-												Render16x16Tile_Mask_Clip(bitmap, ((sprite - multi * inc)-mult2)&0xffff, !flipscreen ? x-16 : x+16,ypos, colour, m_raw_shift, 0, colbase, gfx);
-											}
-										}
+										deco32_sprite_tile(bitmap, ((sprite - multi * inc)-mult2)&0xffff, !flipscreen ? x-16 : x+16,ypos, colour, m_raw_shift, colbase, gfx, fx, fy, layerID);
 								}
 							}
 						}
@@ -2669,38 +2731,14 @@ static void draw_sprites_common(UINT16 *bitmap, UINT8* ram, UINT8 *gfx, INT32 co
 
 								if ((ypos<nScreenHeight) && (ypos>=(0-16))) // if it's not rendering the last couple lines somewhere, remove this.
 								{
-									if (fy) {
-										if (fx) {
-											Render16x16Tile_Mask_FlipXY_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										} else {
-											Render16x16Tile_Mask_FlipY_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										}
-									} else{
-										if (fx) {
-											Render16x16Tile_Mask_FlipX_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										} else {
-											Render16x16Tile_Mask_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										}
-									}
+									deco32_sprite_tile(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, colbase, gfx, fx, fy, layerID);
 								}
 
 								ypos -= 512; // wrap-around y
 
 								if ((ypos<nScreenHeight) && (ypos>=(0-16)))
 								{
-									if (fy) {
-										if (fx) {
-											Render16x16Tile_Mask_FlipXY_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										} else {
-											Render16x16Tile_Mask_FlipY_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										}
-									} else{
-										if (fx) {
-											Render16x16Tile_Mask_FlipX_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										} else {
-											Render16x16Tile_Mask_Clip(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, 0, colbase, gfx);
-										}
-									}
+									deco32_sprite_tile(bitmap, sprite + yy + h * xx, x + mult * (w-xx),ypos, colour, m_raw_shift, colbase, gfx, fx, fy, layerID);
 								}
 							}
 						}
@@ -2807,6 +2845,7 @@ static INT32 FghthistDraw()
 	m_col_cb = fghthist_col_cb;
 	m_pri_cb = fghthist_pri_callback;
 
+	PS2GsGenBegin();
 	DrvPaletteUpdate();
 
 	deco16_pf12_update();
@@ -2917,7 +2956,7 @@ static void mixDualAlphaSprites(INT32 mixAlphaTilemap, INT32 drawAlphaTilemap)
 
 	INT32 depth = BurnHighCol(0,0xff,0,0);
 
-	switch (depth)
+	switch (depth & 0xffff7fff)	// PS2: sin el bit de alfa de los 16 bits
 	{
 		case 0x00ff00:
 			depth = nBurnBpp * 8;
@@ -3063,12 +3102,104 @@ static void mixDualAlphaSprites(INT32 mixAlphaTilemap, INT32 drawAlphaTilemap)
 	}
 }
 
+// PS2: mezcla de las dos capas de sprites y la capa transparente, pintada por el GS.
+// Mismas reglas que mixDualAlphaSprites, pero por orden de pintado:
+//  - los sprites de la capa 0 con prioridad 2 y 3 se comparan con los fondos
+//  - los que tapan a la capa transparente apuntan profundidad 250
+static INT32 nslasher_ace_alpha(INT32 n)		// peso del color sobre 128
+{
+	INT32 a = ((UINT32*)DrvAceRAM)[0x17 + n] * 8 - 1;
+	if (a < 0) a = 0;
+	if (a > 255) a = 255;
+	return (a * 128 + 127) / 255;
+}
+static INT32 nslasher_tile_alpha(INT32 colour) { return nslasher_ace_alpha((colour & 15) / 2); }
+
+static void nslasher_gs_sprites(INT32 layer, INT32 alpha, INT32 pri, INT32 ztest, INT32 zwrite, INT32 mix)
+{
+	// zwrite 2: compara y apunta; se recorre al reves para que mande el de encima, y una
+	// zona cubierta por dos sprites transparentes solo se mezcla una vez
+	for (INT32 k = 0; k < d32spr_n; k++) {
+		const Deco32SprTile *t = &d32spr[(zwrite == 2) ? d32spr_n - 1 - k : k];
+		if (t->layer != layer || ((t->colour >> 5) & 3) != pri || (layer && !!(t->colour & 0x80) != alpha)) continue;
+		nPS2GsCurZ = (zwrite == 1) ? 250 : ztest; nPS2GsCurZFlags = (zwrite == 2) ? PS2GS_ZWRITE | PS2GS_ZTEST : zwrite ? PS2GS_ZWRITE : ztest ? PS2GS_ZTEST : 0;
+		if (layer == 0) PS2GsAdd5(3, t->code, 0x400 + 32 * (t->colour & 0x1f), t->x, t->y, t->flags);
+		else {
+			nPS2GsCurA = 0;
+			if (alpha) {
+				nPS2GsCurA = 64;
+				if ((pri & 1) && mix) {
+					// el valor depende del color (su mitad alta); en una casilla solo hay uno
+					nPS2GsCurA = nslasher_ace_alpha(0);
+					if (nPS2GsCurA <= 0) { nPS2GsCurA = 0; continue; }
+					if (nPS2GsCurA >= 128) nPS2GsCurA = 0;
+				}
+			}
+			if (PS2GsPens(4, t->code) & 0xfffe) PS2GsAdd(4, t->code, 0x60 + (t->colour & 15), t->x, t->y, 16, 16, t->flags);
+		}
+	}
+	nPS2GsCurA = 0; nPS2GsCurZFlags = 0;
+}
+
+static INT32 NslasherDrawGs()
+{
+	const INT32 comb = (global_priority & 2) != 0;
+	if (d32spr == NULL || !PS2GsGenBegin()) return 0;
+
+	const INT32 mix = (((UINT32*)DrvAceRAM)[0x17] && global_priority) ? 1 : 0, top = (global_priority & 1) ? 2 : 1;
+	const INT32 topon = !comb && mix && deco16_layer_enabled(top);
+
+	BurnTransferClear(0x300);
+	if (comb) {		// fondo de 256 colores
+		if (!deco16_gs_combined(2, 3, 2, 1)) { nPS2GsReady = 0; return 0; }
+		if (nBurnLayer & 2) deco16_draw_layer(1, pTransDraw, 4);
+	} else {
+		if (nBurnLayer & 8) deco16_draw_layer(3, pTransDraw, 1);
+		if (nBurnLayer & (top == 2 ? 2 : 4)) deco16_draw_layer(3 - top, pTransDraw, 2);
+		if (!mix && (nBurnLayer & (top == 2 ? 4 : 2))) deco16_draw_layer(top, pTransDraw, 4);
+	}
+
+	m_col_cb = default_col_cb;
+	m_pri_cb = NULL;
+	d32spr_n = 0;
+	if (nSpriteEnable & 1) draw_sprites_common(pTempDraw[0], DrvSprBuf2, DrvGfxROM3, 0, 0, 0x800, true, 8, 0, 0);
+	if (nSpriteEnable & 2) draw_sprites_common(pTempDraw[1], DrvSprBuf,  DrvGfxROM4, 0, 0, 0x800, true, 8, 0, 1);
+
+	if (!topon) nslasher_gs_sprites(0, 0, 3, 3, 0, mix);				// bajo los dos fondos de delante
+	if (mix) {
+		nslasher_gs_sprites(1, 1, 0, 6, 2, mix);
+		nslasher_gs_sprites(1, 1, 1, 6, 2, mix);
+	} else {
+		if (global_priority & 1) nslasher_gs_sprites(1, 1, 0, 4, 2, mix);	// tapa menos que el fondo de delante
+		else nslasher_gs_sprites(1, 1, 0, 0, 0, mix);
+		nslasher_gs_sprites(1, 1, 1, 0, 0, mix);
+	}
+	nslasher_gs_sprites(0, 0, 2, mix ? 0 : 5, 0, mix);					// bajo el de delante
+	nslasher_gs_sprites(0, 0, 1, 0, 1, mix);
+	nslasher_gs_sprites(1, 0, 0, 0, 1, mix);
+	nslasher_gs_sprites(0, 0, 0, 0, 1, mix);
+	nslasher_gs_sprites(1, 0, 1, 0, 1, mix);
+	for (INT32 p = 2; p < 4; p++) { nslasher_gs_sprites(1, 1, p, 0, 0, mix); nslasher_gs_sprites(1, 0, p, 0, 0, mix); }
+
+	if (topon && (nBurnLayer & (top == 2 ? 4 : 2))) {					// capa transparente
+		deco16gs_ztest = 240; deco16gs_alpha = nslasher_tile_alpha;
+		deco16_draw_layer(top, pTransDraw, 4);
+		deco16gs_ztest = 0; deco16gs_alpha = NULL;
+	}
+
+	if (nBurnLayer & 1) deco16_draw_layer(0, pTransDraw, 8);
+
+	BurnTransferCopy(DrvPalette);
+	return 1;
+}
+
 static INT32 NslasherDraw()
 {
 	DrvPaletteUpdate();
 
 	deco16_pf12_update();
 	deco16_pf34_update();
+	if (NslasherDrawGs()) return 0;		// PS2
 	deco16_clear_prio_map();
 
 	BurnTransferClear(0x300);
@@ -3317,7 +3448,7 @@ static void dragngun_draw_sprites()
 
 	INT32 depth = BurnHighCol(0,0xff,0,0);
 
-	switch (depth)
+	switch (depth & 0xffff7fff)	// PS2: sin el bit de alfa de los 16 bits
 	{
 		case 0x00ff00:
 			depth = nBurnBpp * 8;
@@ -3557,8 +3688,12 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += ArmRun(nCyclesTotal[0] / nInterleave);
-		nCyclesDone[1] += h6280Run(nCyclesTotal[1] / nInterleave);
+		// PS2: varias lineas de golpe, parando donde pasa algo
+		if (pDrawScanline == NULL && i != 8 && i != 248 && i != nInterleave - 1 && (i + 1) % 16
+			&& !(raster_irq_scanline > 0 && !raster_irq_masked && i == raster_irq_scanline - 1) && !(uses_gun && i == lightgun_latch)) continue;
+
+		nCyclesDone[0] += ArmRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
+		nCyclesDone[1] += h6280Run((i + 1) * (nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
 		deco_irq_scanline_callback(i); // iq_132 - ok?
 
@@ -3578,8 +3713,8 @@ static INT32 DrvFrame()
 			deco16_vblank = 1;
 		}
 
-		if (pBurnSoundOut && (i%4==3)) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 4);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;
@@ -3640,8 +3775,12 @@ static INT32 DrvZ80Frame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += ArmRun(nCyclesTotal[0] / nInterleave);
-		nCyclesDone[1] += ZetRun(nCyclesTotal[1] / nInterleave);
+		// PS2: varias lineas de golpe, parando donde pasa algo
+		if (pDrawScanline == NULL && i != 8 && i != 248 && i != nInterleave - 1 && (i + 1) % 16
+			&& !(raster_irq_scanline > 0 && !raster_irq_masked && i == raster_irq_scanline - 1) && !(uses_gun && i == lightgun_latch)) continue;
+
+		nCyclesDone[0] += ArmRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
+		nCyclesDone[1] += ZetRun((i + 1) * (nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
 		deco_irq_scanline_callback(i); // iq_132 - ok?
 
@@ -3652,8 +3791,8 @@ static INT32 DrvZ80Frame()
 			deco16_vblank = 1;
 		}
 
-		if (pBurnSoundOut && (i%4)==3) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 4);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco32_z80_sound_update(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

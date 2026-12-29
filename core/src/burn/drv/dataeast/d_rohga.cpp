@@ -519,7 +519,7 @@ static UINT16 __fastcall rohga_main_read_word(UINT32 address)
 			return DrvDips[2];
 
 		case 0x310002: // schmeisr
-			return (DrvInputs[1] & 0x07) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x07) | (deco16_vblank & 0x08));
 
 		case 0x321100:
 			SekSetIRQLine(6, CPU_IRQSTATUS_NONE);
@@ -545,7 +545,7 @@ static UINT8 __fastcall rohga_main_read_byte(UINT32 address)
 
 		case 0x310002: // schmeisr
 		case 0x310003:
-			return (DrvInputs[1] & 0x07) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x07) | (deco16_vblank & 0x08));
 
 		case 0x321100:
 		case 0x321101:
@@ -763,7 +763,7 @@ static UINT16 deco_104_port_a_cb()
 
 static UINT16 deco_104_port_b_cb()
 {
-	return (DrvInputs[1] & ~8) | deco16_vblank;
+	return SEK_STABLE_READ(), ((DrvInputs[1] & ~8) | deco16_vblank);
 }
 
 static UINT16 deco_104_port_c_cb()
@@ -1849,6 +1849,7 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
+		if (i != 248 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
 		nCyclesDone[0] += SekRun(((i + 1) * nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 		nCyclesDone[1] += h6280Run(((i + 1) * nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
@@ -1857,8 +1858,8 @@ static INT32 DrvFrame()
 			deco16_vblank = 0x08;
 		}
 
-		if (pBurnSoundOut && i&1) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 2);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

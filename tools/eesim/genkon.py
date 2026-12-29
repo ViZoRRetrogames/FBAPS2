@@ -1,8 +1,6 @@
 # genera konamirun.inc: todas las instrucciones de la CPU Konami en una sola funcion
 import re
-import os
-H=os.path.dirname(os.path.abspath(__file__))
-d=H+'/../../core/src/cpu/konami/'
+d='/home/claude/fba-ps2/core2/src/cpu/konami/'
 t=open(d+'konamtbl.c').read(); src=open(d+'konami.cpp').read()
 def tab(n):
     b=re.search(r'konami_%s\[0x100\]\)\(void\) = \{(.*?)\};'%n,t,re.S).group(1); b=re.sub(r'/\*.*?\*/','',b,flags=re.S)
@@ -11,7 +9,7 @@ M,I,D,E=[tab(x) for x in ('main','indexed','direct','extended')]
 cy=re.search(r'cycles1\[\] =\s*\{(.*?)\};',src,re.S).group(1); cy=[int(x) for x in re.findall(r'\d+',re.sub(r'/\*.*?\*/','',cy))]; assert len(cy)==256
 o=['/* Generado por simps2/genkon.py a partir de konamtbl.c: no editar a mano */']
 import json,os
-F=H+'/kfreq.json'
+F='/home/claude/fba-ps2/simps2/kfreq.json'
 fq=json.load(open(F)) if os.path.exists(F) else None	# uso real de cada instruccion: las raras van aparte, fuera de la cache
 labs={}
 def lab(p,T,i):

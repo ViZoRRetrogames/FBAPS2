@@ -458,8 +458,8 @@ static INT32 MemIndex()
 
 	DrvGfxROM0		= Next; Next += 0x200000;
 	DrvGfxROMExp0		= Next; Next += 0x400000;
-	DrvGfxROM1		= Next; Next += 0x400000;
 	DrvGfxROMExp1		= Next; Next += 0x800000;
+	DrvGfxROM1		= DrvGfxROMExp1 + 0x400000;	// PS2: se desempaqueta en el sitio (4 MB menos)
 
 	DrvSndROM		= Next; Next += 0x200000;
 

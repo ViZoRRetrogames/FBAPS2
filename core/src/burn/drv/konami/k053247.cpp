@@ -75,6 +75,8 @@ void K053247Init(UINT8 *gfxrom, UINT8 *gfxromexp, INT32 gfxlen, void (*Callback)
 	K053246Mask = gfxlen;
 
 	K053246GfxExp = gfxromexp;
+	// PS2: la ROM se cargo en la segunda mitad de la zona desempaquetada: ya no existe
+	if (gfxrom >= gfxromexp && gfxrom < gfxromexp + (gfxlen + 1) * 2) K053246Gfx = NULL;
 	K053246MaskExp = ((gfxlen * 2) + 1) / 0x100;
 
 	K053247Callback = Callback;
@@ -120,6 +122,7 @@ void K053247Export(UINT8 **ram, UINT8 **gfx, void (**callback)(INT32 *, INT32 *,
 	if(callback) *callback = K053247Callback;
 }
 
+// PS2: src puede estar en la segunda mitad de dst (se desempaqueta sobre si misma)
 void K053247GfxDecode(UINT8 *src, UINT8 *dst, INT32 len) // 16x16
 {
 	for (INT32 i = 0; i < len; i++)
@@ -195,6 +198,9 @@ UINT8 K053246Read(INT32 offset)
 
 		addr = (K053246Regs[6] << 17) | (K053246Regs[7] << 9) | (K053246Regs[4] << 1) | ((offset & 1) ^ 1);
 		addr &= K053246Mask;
+
+		// PS2: si la ROM original no se guarda, se lee desde la copia desempaquetada
+		if (K053246Gfx == NULL) { const UINT8 *e = K053246GfxExp + ((addr ^ 1) << 1); return (e[0] << 4) | e[1]; }
 
 		return K053246Gfx[addr];
 	}

@@ -24,6 +24,8 @@ static INT32 CpstOneObjZ();
 CpstOneDoFn CpstOneDoX[3]    = { CpstOne, CpstOneBgHi, Cps2tOne};
 CpstOneDoFn CpstOneObjDoX[2] = { CpstOne, CpstOneObjZ};
 
+#include "cps_gs.inc"
+
 static INT32 CpstOne()
 {
   INT32 nFun; INT32 nSize;

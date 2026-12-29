@@ -50,8 +50,9 @@ extern "C" const int app_family;        /* familia de este ELF (fam_*.c) */
 static char app_dir[256] = "mass:/FBA/";
 static const char *autostart_game = NULL;
 
-#define APP_VERSION "v0.41 BETA (FBA 0.2.97.44)"
-#define APP_VER_SHORT "v0.41"
+#define APP_VER_SHORT "v0.46"                      /* unico sitio donde se cambia la version */
+#define APP_VERSION APP_VER_SHORT " BETA (FBA 0.2.97.44)"
+
 #define ROM_DIR "mass:/FBA/roms"
 
 /* ================================================================ IRX === */
@@ -190,9 +191,15 @@ static const vmode_t vmodes[] = {
     {"PAL 50Hz",  GS_MODE_PAL,      GS_INTERLACED,    GS_FIELD, 640, 512},
     {"NTSC 60Hz", GS_MODE_NTSC,     GS_INTERLACED,    GS_FIELD, 640, 480},
     {"480p 60Hz", GS_MODE_DTV_480P, GS_NONINTERLACED, GS_FRAME, 640, 480},
+    /* sin entrelazar, como las placas y consolas de la epoca (teles de tubo) */
+    {"240p 60Hz", GS_MODE_NTSC,     GS_NONINTERLACED, GS_FRAME, 640, 240},
+    {"288p 50Hz", GS_MODE_PAL,      GS_NONINTERLACED, GS_FRAME, 640, 256},
 };
-#define NUM_VMODES 3
+#define NUM_VMODES 5
+/* 240p / 288p: la mitad de lineas */
+static int video_lowres(void) { return gsGlobal->Interlace == GS_NONINTERLACED && gsGlobal->Mode != GS_MODE_DTV_480P; }
 static int cur_vmode = 0;
+static int video_full = 0;              /* la ventana ocupa toda la zona visible (imagen "Completa") */
 static int measure_hz_pending = 1;
 static void measure_hz(void);
 
@@ -207,13 +214,37 @@ static volatile int disp_dby = 0;        /* lineas de arriba de la imagen que no
 static int *cur_offx(void) { return g_forced60 ? &cfg_offx60 : &cfg_offx; }
 static int *cur_offy(void) { return g_forced60 ? &cfg_offy60 : &cfg_offy; }
 
+/* Imagen expandida: el lienzo ocupa toda la senal y la imagen se estira entre
+   cuatro bordes que ajusta el usuario, porque cada tele esconde un trozo
+   distinto por cada lado. En 1/576 del lienzo: izquierda, arriba, derecha, abajo.
+   Un juego de bordes por forma de salida: 0 normal, 1 con 60 Hz forzados, 2 480p */
+static int cfg_edge[3][4] = { { 14, 14, 14, 14 }, { 14, 14, 14, 14 }, { 0, 0, 0, 0 } };
+static int cfg_edge_ok[3];               /* ya los ha ajustado el usuario */
+static int edge_set(void) { return cur_vmode == 2 ? 2 : g_forced60 ? 1 : 0; }
+static void edge_move(int corner, int dx, int dy)
+{
+    int *e = cfg_edge[edge_set()], *x = &e[corner * 2], *y = &e[corner * 2 + 1];
+    *x += corner ? -dx : dx; *y += corner ? -dy : dy;
+    if (*x < 0) *x = 0; if (*x > 110) *x = 110;
+    if (*y < 0) *y = 0; if (*y > 110) *y = 110;
+    cfg_edge_ok[edge_set()] = 1;
+}
+static void edge_rect(float *x0, float *y0, float *x1, float *y1)
+{
+    const int *e = cfg_edge[edge_set()];
+    float kx = gsGlobal->Width / 576.0f, ky = gsGlobal->Height / 576.0f;
+    *x0 = (float)(int)(e[0] * kx + 0.5f); *y0 = (float)(int)(e[1] * ky + 0.5f);
+    *x1 = gsGlobal->Width - (float)(int)(e[2] * kx + 0.5f); *y1 = gsGlobal->Height - (float)(int)(e[3] * ky + 0.5f);
+}
+
 static void video_apply_offset(void)
 {
     if (g_forced60) {
         if (cfg_offx60 == OFF_NONE) cfg_offx60 = cfg_offx;
         if (cfg_offy60 == OFF_NONE) cfg_offy60 = cfg_offy - 20;   /* medido en una consola PAL por RGB */
     }
-    int ox = *cur_offx() * 8, oy = *cur_offy() * 2, crop = 0;
+    int ox = *cur_offx() * 8, oy = *cur_offy() * (video_lowres() ? 1 : 2), crop = 0;
+    if (video_full) { ox = 0; oy = g_forced60 ? (video_lowres() ? -20 : -40) : 0; }   /* expandida: se colocan los bordes, no la ventana */
     if (gsGlobal->StartX + ox < 0) ox = -gsGlobal->StartX;
     if (gsGlobal->StartY + oy < 0) {
         /* no se puede empezar antes de la linea 0: lo que falta se quita del
@@ -233,6 +264,7 @@ static void video_apply_offset(void)
 
 /* Cambio de modo reiniciando gsKit desde cero (cambiar los campos en caliente
    dejaba la imagen descolocada al volver de 60 a 50 Hz) */
+static int cfg_size = 1;     /* 1: normal (4:3), 2: expandida hasta los bordes que marca el usuario */
 static void video_set_mode(int m)
 {
     /* Se reutiliza la misma estructura de gsKit: destruirla y crearla de nuevo
@@ -252,6 +284,14 @@ static void video_set_mode(int m)
     gsGlobal->Field = vmodes[m].field;
     gsGlobal->Width = vmodes[m].w;
     gsGlobal->Height = vmodes[m].h;
+    video_full = cfg_size == 2 && m != 2;
+    if (video_full) {
+        /* 640 x 512 no llena la tele: quedaba siempre un marco negro. 576 puntos
+           cinco veces mas anchos son justo los 2880 de una linea entera, y el alto
+           pasa a ser el de toda la zona visible. Ocupa casi la misma VRAM. */
+        gsGlobal->Width = 576;
+        gsGlobal->Height = (m == 0) ? 576 : (m == 4) ? 288 : vmodes[m].h;
+    }
     gsKit_init_screen(gsGlobal);
     gsr_vram_setup(gsGlobal);         /* imagen del juego, paletas y graficos para el GS */
     gsKit_TexManager_init(gsGlobal);
@@ -275,7 +315,7 @@ static inline void hwperf_stop(u32 *i, u32 *d)
     *i = a & 0x7fffffff; *d = b & 0x7fffffff;
 }
 static int cfg_rate_idx = 1;
-static int cfg_autoskip = 1;
+static int cfg_autoskip = 0;     /* el objetivo es que vaya fluido sin saltarse nada: solo si el usuario lo pide */
 extern "C++" INT32 bSekC68KEnabled;
 /* esperas activas (ver c68k.c y z80.cpp) */
 extern "C" int c68k_idle_on; extern "C" unsigned int c68k_idle_cycles;
@@ -294,14 +334,14 @@ static void video_save_mode(void)
     FILE *f = fopen("mass:/FBA/fba.cfg", "w");
     if (!f) return;
     fprintf(f, "# Configuracion de FBA-PS2 (se puede editar a mano)\n");
-    fprintf(f, "# modo_video: 0 = PAL 50Hz, 1 = NTSC 60Hz, 2 = 480p 60Hz\n");
+    fprintf(f, "# modo_video: 0 = PAL 50Hz, 1 = NTSC 60Hz, 2 = 480p 60Hz, 3 = 240p 60Hz, 4 = 288p 50Hz\n");
     fprintf(f, "modo_video = %d\n", cur_vmode);
     fprintf(f, "# forzar_60hz: 1 = si la consola ignora el modo NTSC, poner 60 Hz a la fuerza (0 si la tele no lo admite)\n");
     fprintf(f, "forzar_60hz = %d\n", cfg_60);
     fprintf(f, "# sonido_hz: 22050, 32000, 44100 o 48000 (mas alto = mejor sonido pero mas lento)\n");
     fprintf(f, "sonido_hz = %d\n", core_rates_cfg[cfg_rate_idx]);
-    fprintf(f, "# saltar_imagenes: 1 = si va justo se dibujan menos imagenes (el juego va a su velocidad)\n");
-    fprintf(f, "saltar_imagenes = %d\n", cfg_autoskip);
+    fprintf(f, "# saltar_frames: 0 = se dibuja todo; 1 = si va justo se saltan imagenes\n");
+    fprintf(f, "saltar_frames = %d\n", cfg_autoskip);
     fprintf(f, "# posicion de la imagen en la tele (L2 + cruceta durante el juego)\n");
     fprintf(f, "desplazamiento_x = %d\n", cfg_offx);
     fprintf(f, "desplazamiento_y = %d\n", cfg_offy);
@@ -310,6 +350,10 @@ static void video_save_mode(void)
         fprintf(f, "desplazamiento60_x = %d\n", cfg_offx60);
         fprintf(f, "desplazamiento60_y = %d\n", cfg_offy60);
     }
+    fprintf(f, "# imagen: normal (4:3) o expandida (estirada hasta los bordes de la tele)\n");
+    fprintf(f, "imagen = %s\n", cfg_size == 2 ? "expandida" : "normal");
+    fprintf(f, "# bordes de la imagen expandida (izquierda, arriba, derecha, abajo); se ajustan en Opciones > Ajustar bordes\n");
+    for (int i = 0; i < 3; i++) if (cfg_edge_ok[i]) fprintf(f, "bordes%d = %d,%d,%d,%d\n", i, cfg_edge[i][0], cfg_edge[i][1], cfg_edge[i][2], cfg_edge[i][3]);
     fprintf(f, "# ritmo_tele: 1 = un frame por refresco (solo NTSC/480p)\n");
     fprintf(f, "ritmo_tele = %d\n", cfg_tvsync);
     fprintf(f, "# nucleo_68000: c68k (rapido) o musashi\n");
@@ -346,12 +390,19 @@ static int video_load_mode(void)
         int iv = atoi(val);
         if (!strcmp(key, "modo_video")) m = iv;
         else if (!strcmp(key, "sonido_hz")) { for (int i = 0; i < 4; i++) if (core_rates_cfg[i] == iv) cfg_rate_idx = i; }
-        else if (!strcmp(key, "saltar_imagenes")) cfg_autoskip = iv ? 1 : 0;
+        else if (!strcmp(key, "saltar_frames")) cfg_autoskip = iv ? 1 : 0;
         else if (!strcmp(key, "desplazamiento_x")) { if (iv > -60 && iv < 60) cfg_offx = iv; }
         else if (!strcmp(key, "desplazamiento_y")) { if (iv > -60 && iv < 60) cfg_offy = iv; }
         else if (!strcmp(key, "desplazamiento60_x")) { if (iv > -60 && iv < 60) cfg_offx60 = iv; }
         else if (!strcmp(key, "desplazamiento60_y")) { if (iv > -60 && iv < 60) cfg_offy60 = iv; }
         else if (!strcmp(key, "forzar_60hz")) cfg_60 = iv ? 1 : 0;
+        else if (!strcmp(key, "tamano_imagen")) cfg_size = iv == 2 ? 2 : 1;       /* versiones anteriores */
+        else if (!strcmp(key, "imagen")) cfg_size = strcasecmp(val, "expandida") ? 1 : 2;
+        else if (!strncmp(key, "bordes", 6) && key[6] >= '0' && key[6] <= '2') {
+            int e[4], k = key[6] - '0', ok = sscanf(eq + 1, " %d , %d , %d , %d", &e[0], &e[1], &e[2], &e[3]) == 4;
+            for (int i = 0; i < 4 && ok; i++) if (e[i] < 0 || e[i] > 110) ok = 0;
+            if (ok) { memcpy(cfg_edge[k], e, sizeof(e)); cfg_edge_ok[k] = 1; }
+        }
         else if (!strcmp(key, "ritmo_tele")) cfg_tvsync = iv ? 1 : 0;
         else if (!strcmp(key, "nucleo_68000")) bSekC68KEnabled = strcasecmp(val, "musashi") ? 1 : 0;
         else if (!strcmp(key, "saltar_esperas")) cfg_idle = iv ? 1 : 0;
@@ -420,6 +471,7 @@ static void video_init(void)
 /* Dibuja una textura en pantalla.
  * rot: 0 normal, 1 girar 90 a la derecha, 2 girar 90 a la izquierda
  * dst_aspect: relacion de aspecto de la imagen final (4:3 = 1.333, vertical 3:4 = 0.75) */
+static int draw_is_game = 0;     /* el tamano elegido solo se aplica a los juegos, no al menu */
 static void draw_texture_ex(GSTEXTURE *tex, int src_w, int src_h, int rot, float dst_aspect, int filter, int managed);
 static void draw_texture(GSTEXTURE *tex, int src_w, int src_h, int rot, float dst_aspect, int filter)
 {
@@ -435,7 +487,16 @@ static void draw_texture_ex(GSTEXTURE *tex, int src_w, int src_h, int rot, float
     float screen_aspect = 4.0f / 3.0f;
     if (dst_aspect < screen_aspect) w = aw * dst_aspect / screen_aspect;
     else if (dst_aspect > screen_aspect) h = ah * screen_aspect / dst_aspect;
-    float x0 = (sw - w) / 2, y0 = (sh - h) / 2, x1 = x0 + w, y1 = y0 + h;
+    if (draw_is_game) {
+        if (cfg_size != 2) { w = w * sw / aw; h = h * sh / ah; }   /* sin el margen de los bordes */
+        if (cfg_size != 2 && rot == 0 && video_lowres()) {
+            /* 240p / 288p: cada linea del juego es una linea de la tele, sin escalar */
+            w = sw;
+            if (src_h <= sh) h = src_h;
+        }
+    }
+    float x0 = (sw - w) / 2, y0 = (float)(int)((sh - h) / 2), x1 = x0 + w, y1 = y0 + h;
+    if (draw_is_game && cfg_size == 2) { edge_rect(&x0, &y0, &x1, &y1); w = x1 - x0; h = y1 - y0; }
 
     tex->Filter = filter ? GS_FILTER_LINEAR : GS_FILTER_NEAREST;
     if (managed) {
@@ -445,7 +506,9 @@ static void draw_texture_ex(GSTEXTURE *tex, int src_w, int src_h, int rot, float
     u64 col = GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0);
     float U = src_w, V = src_h;
     if (rot == 0) {
-        gsKit_prim_sprite_texture(gsGlobal, tex, x0, y0, 0.0f, 0.0f, x1, y1, U, V, 2, col);
+        /* con filtro, el centro de cada pixel de pantalla cae en el centro del suyo */
+        float hu = filter ? 0.5f * src_w / w : 0.0f, hv = filter ? 0.5f * src_h / h : 0.0f;
+        gsKit_prim_sprite_texture(gsGlobal, tex, x0, y0, hu, hv, x1, y1, U + hu, V + hv, 2, col);
     } else if (rot == 1) {
         /* 90 grados horario: la esquina sup-izq de pantalla muestra la inf-izq del origen */
         gsKit_prim_quad_texture(gsGlobal, tex,
@@ -627,17 +690,17 @@ static void measure_hz(void)
     float hz_irq = measure_hz_irq();
     logf_("Tele: modo pedido %s (SetGsCrt %d, %d, %d), medido %.2f Hz (cambios de imagen) / %.2f Hz (interrupciones)\n",
           vmodes[cur_vmode].name, gsGlobal->Interlace, gsGlobal->Mode, gsGlobal->Field, hz_flip, hz_irq);
-    if (cur_vmode != 0 && hz_irq > 1 && hz_irq < 55) {
+    if (vmodes[cur_vmode].mode != GS_MODE_PAL && hz_irq > 1 && hz_irq < 55) {
         /* Se ha pedido 60 Hz y el GS sigue a 50: se repite la orden una vez por si
            algo la deshizo (se apunta en el registro para saber que pasa) */
         SetGsCrt(gsGlobal->Interlace, gsGlobal->Mode, gsGlobal->Field);
         float hz2 = measure_hz_irq();
         logf_("Tele: AVISO, se pidio 60 Hz y sale a %.2f Hz; repetido SetGsCrt -> %.2f Hz\n", hz_irq, hz2);
-        if (hz2 < 55 && cur_vmode == 1 && cfg_60) {
+        if (hz2 < 55 && vmodes[cur_vmode].mode == GS_MODE_NTSC && cfg_60) {
             /* la consola no hace caso: se escribe el tiempo vertical de 525 lineas
                directamente en el GS (SYNCV), como hace GSM / Open PS2 Loader para
                sacar 60 Hz en consolas PAL */
-            *(volatile u64 *)0x12000060 = ((u64)6 << 53) | ((u64)480 << 42) | ((u64)6 << 32) | ((u64)26 << 20) | ((u64)6 << 10) | 1;
+            *(volatile u64 *)0x12000060 = ((u64)6 << 53) | ((u64)480 << 42) | ((u64)6 << 32) | ((u64)26 << 20) | ((u64)6 << 10) | (video_lowres() ? 2 : 1);   /* 525 medias lineas entrelazado; 526 sin entrelazar */
             __asm__ __volatile__("sync.l; sync.p;");
             hz2 = measure_hz_irq();
             g_forced60 = hz2 > 55;
@@ -786,7 +849,7 @@ static void ui_logo(int x, int y, int w, int h) { logo_x = x; logo_y = y; logo_w
 static void ui_present(void)
 {
     gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
-    draw_texture(&uiTex, FB_W, FB_H, 0, 4.0f / 3.0f, 0);
+    draw_texture(&uiTex, FB_W, FB_H, 0, 4.0f / 3.0f, video_lowres());   /* a 240 lineas, con filtro para no perder trozos de letra */
     if (logo_w > 0) {
         /* el logo va aparte, a la resolucion de la tele y con transparencia */
         float sw = gsGlobal->Width, sh = gsGlobal->Height;
@@ -996,6 +1059,7 @@ static void audio_init(void)
 struct zip_entry_t { char name[40]; };
 static zip_entry_t *zips = NULL;
 static int zip_count = 0;
+static int dir_ok = 0, dir_files = 0;      /* la carpeta existe / archivos que hay dentro */
 
 static int cmp_zip(const void *a, const void *b)
 {
@@ -1006,12 +1070,15 @@ static void scan_zips(void)
 {
     zip_count = 0;
     int cap = 0;
+    dir_ok = dir_files = 0;
     DIR *d = opendir(ROM_DIR);
     if (!d) return;
+    dir_ok = 1;
     struct dirent *e;
     while ((e = readdir(d))) {
         const char *n = e->d_name;
         size_t l = strlen(n);
+        if (n[0] != '.') dir_files++;
         if (l < 5 || l > 39 || strcasecmp(n + l - 4, ".zip") != 0) continue;
         if (zip_count >= cap) {
             cap = cap ? cap * 2 : 1024;
@@ -1285,6 +1352,32 @@ static void wait_any_button(void)
     }
 }
 
+/* tercera imagen: con el GS dibujando, detras de sus graficos; si dibuja el
+   procesador, en el sitio que usaria el GS */
+static u32 game_video_begin(void)
+{
+    u32 third = 0, cp_saved = gsGlobal->CurrentPointer;
+    {
+        u32 sz = gsKit_texture_size(gsGlobal->Width, gsGlobal->Height, gsGlobal->PSM);
+        if (nPS2GsSupported) {
+            u32 a = (gsGlobal->CurrentPointer + 8191) & ~8191u;
+            if (a + sz + 256 * 1024 <= 4 * 1024 * 1024) {
+                third = a;
+                gsGlobal->CurrentPointer = a + sz;
+                gsKit_TexManager_init(gsGlobal);
+            }
+        } else third = gsr_vram_base();
+        logf_("Imagenes en memoria de video: %d\n", third ? 3 : 2);
+    }
+    vsync_async_begin(third);
+    return cp_saved;
+}
+
+/* aviso corto en pantalla durante la partida */
+static char toast[48];
+static double toast_end = 0;
+static void toast_show(const char *t) { snprintf(toast, sizeof(toast), "%s", t); toast_end = now_sec() + 2.0; }
+
 static void run_game(int drv)
 {
     if (measure_hz_pending) { measure_hz(); measure_hz_pending = 0; }
@@ -1357,12 +1450,18 @@ static void run_game(int drv)
     int ret = BurnDrvInit();
     close_zips();
     logf_("BurnDrvInit = %d (%.2f s), memoria del juego %.1f MB\n", ret, (float)(clock() - t0) / CLOCKS_PER_SEC, nBurnPS2ArenaPeak / 1048576.0);
+    if (ret == 0) BurnRecalcPal();       /* muchos drivers solo calculan sus colores si se les pide */
     if (ret != 0) {
         bprintf = bprintf_orig;
         BurnDrvExit();
         gsr_game_end();
         nPS2GsSupported = 0; PS2GsList = NULL;
-        ui_message(title, load_err[0] ? load_err : "Error al iniciar el juego", C_RED);
+        /* si falta algo, decir de verdad que archivo es y donde suele estar */
+        static char msg[160];
+        const char *par = BurnDrvGetTextA(DRV_PARENT);
+        if (load_err[0] && par && !zip_exists(par)) snprintf(msg, sizeof(msg), "%s. Suele estar en %s.zip, que no esta en FBA/roms", load_err, par);
+        else snprintf(msg, sizeof(msg), "%s", load_err[0] ? load_err : "Error al iniciar el juego");
+        ui_message(title, msg, C_RED);
         free(gameTex.Mem);
         free(snd_buf); snd_buf = NULL; pBurnSoundOut = NULL;
         wait_any_button();
@@ -1388,6 +1487,7 @@ static void run_game(int drv)
     ui_message(title, "Primer frame...", C_WHITE);
     {
         double t = now_sec();
+        if (pBurnSoundOut) memset(pBurnSoundOut, 0, nBurnSoundLen * 4);   /* algunas placas suman sobre lo que haya */
         BurnDrvFrame();
         logf_("Primer frame OK (%.1f ms)\n", (now_sec() - t) * 1000.0);
         for (int i = 0; i < 4; i++) {
@@ -1418,24 +1518,13 @@ static void run_game(int drv)
     if (fabsf(ratio - 1.0f) < 0.015f || (cfg_tvsync && fabsf(ratio - 1.0f) < 0.05f)) ratio = 1.0f;
     logf_("68000: %s, saltar esperas: %s, dibuja: %s\n", bSekC68KEnabled ? "C68K" : "Musashi", cfg_idle ? "si" : "no",
           nPS2GsSupported ? "GS" : "procesador");
+    logf_("Opciones: saltar frames %s, imagen %s (%dx%d), bordes %d,%d,%d,%d%s\n", cfg_autoskip ? "SI" : "NO", cfg_size == 2 ? "expandida" : "normal", gsGlobal->Width, gsGlobal->Height,
+          cfg_edge[edge_set()][0], cfg_edge[edge_set()][1], cfg_edge[edge_set()][2], cfg_edge[edge_set()][3], cfg_edge_ok[edge_set()] ? "" : " (sin ajustar)");
     logf_("Ritmo: juego %.2f Hz, tele %.2f Hz -> %s\n", g_game_hz, g_hz,
           ratio == 1.0f ? "un frame por refresco" : "velocidad real (reloj)");
     /* tercera imagen: con el GS dibujando, detras de sus graficos; si dibuja el
        procesador, en el sitio que usaria el GS */
-    u32 third = 0, cp_saved = gsGlobal->CurrentPointer;
-    {
-        u32 sz = gsKit_texture_size(gsGlobal->Width, gsGlobal->Height, gsGlobal->PSM);
-        if (nPS2GsSupported) {
-            u32 a = (gsGlobal->CurrentPointer + 8191) & ~8191u;
-            if (a + sz + 256 * 1024 <= 4 * 1024 * 1024) {
-                third = a;
-                gsGlobal->CurrentPointer = a + sz;
-                gsKit_TexManager_init(gsGlobal);
-            }
-        } else third = gsr_vram_base();
-        logf_("Imagenes en memoria de video: %d\n", third ? 3 : 2);
-    }
-    vsync_async_begin(third);
+    u32 cp_saved = game_video_begin();
     if (ratio == 1.0f) g_game_hz = g_hz;       /* un frame por refresco: velocidad real (59.5-60) */
     /* reloj del juego en frames: en NTSC (1:1) lo marcan los refrescos de la
        tele; en PAL, el tiempo real (60 frames por segundo exactos) */
@@ -1508,17 +1597,34 @@ static void run_game(int drv)
         if (pad_now[0] & PAD_L2) {
             if (PRESSED(PAD_R3) || PRESSED(PAD_TRIANGLE)) show_fps ^= 1;
             if (PRESSED(PAD_SQUARE)) bilinear ^= 1;
+            if (PRESSED(PAD_R1)) {                       /* tamano de la imagen */
+                cfg_size = 3 - cfg_size; pos_moved = 1;
+                if ((cfg_size == 2 && cur_vmode != 2) != video_full) {      /* cambia la ventana de la tele */
+                    int f60 = g_forced60;
+                    vsync_async_end();
+                    gsGlobal->CurrentPointer = cp_saved;
+                    video_set_mode(cur_vmode);
+                    if (f60) measure_hz();
+                    measure_hz_pending = 0;
+                    cp_saved = game_video_begin();
+                }
+                toast_show(cfg_size == 2 ? "Imagen expandida" : "Imagen normal");
+            }
             if (PRESSED(PAD_CIRCLE)) { rot = (rot + 1) % 3; aspect = (rot == 0) ? 4.0f / 3.0f : 3.0f / 4.0f; }
-            if (PRESSED(PAD_CROSS)) { cfg_autoskip ^= 1; video_save_mode(); }
+            if (PRESSED(PAD_CROSS)) { cfg_autoskip ^= 1; pos_moved = 1; toast_show(cfg_autoskip ? "Saltar frames: SI" : "Saltar frames: NO"); }
             /* L2 + cruceta: mover la imagen (mantener para seguir moviendo) */
             if (pad_now[0] & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)) {
                 if (pos_hold == 0 || (pos_hold > 20 && (pos_hold & 3) == 0)) {
+                    if (cfg_size == 2) {        /* expandida: L2 mueve la esquina de arriba-izquierda; con L1 ademas, la de abajo-derecha */
+                        edge_move((pad_now[0] & PAD_L1) ? 1 : 0, !!(pad_now[0] & PAD_RIGHT) - !!(pad_now[0] & PAD_LEFT), !!(pad_now[0] & PAD_DOWN) - !!(pad_now[0] & PAD_UP));
+                    } else {
                     int *ox = cur_offx(), *oy = cur_offy();
                     if ((pad_now[0] & PAD_LEFT) && *ox > -59) (*ox)--;
                     if ((pad_now[0] & PAD_RIGHT) && *ox < 59) (*ox)++;
                     if ((pad_now[0] & PAD_UP) && *oy > -59) (*oy)--;
                     if ((pad_now[0] & PAD_DOWN) && *oy < 59) (*oy)++;
                     video_apply_offset();
+                    }
                     pos_moved = 1;
                 }
                 pos_hold++;
@@ -1564,6 +1670,7 @@ static void run_game(int drv)
         nPS2GsReady = 0;
         pBurnDraw = draw ? (unsigned char *)gameTex.Mem : NULL;
         double t = now_sec();
+        if (pBurnSoundOut) memset(pBurnSoundOut, 0, nBurnSoundLen * 4);
         BurnDrvFrame();
         double dt = now_sec() - t;
         done++;
@@ -1616,6 +1723,7 @@ static void run_game(int drv)
             gs_ticks += tg1 - tg0; gs_frames++;
         }
         gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
+        draw_is_game = 1;
         if (gs_done) {
             GSTEXTURE rt;
             gsr_target(&rt);
@@ -1629,9 +1737,12 @@ static void run_game(int drv)
             draw_texture(&directTex, nBurnPS2DirectW, nBurnPS2DirectH, rot, aspect, bilinear);
         } else
             draw_texture(&gameTex, bw, bh, rot, aspect, bilinear);
-        if (show_fps) {
+        draw_is_game = 0;
+        int toast_on = toast_end > 0 && now_sec() < toast_end;
+        if (show_fps || toast_on) {
             fill_rect(0, 0, 300, 10, RGB(0, 0, 0));
-            draw_text(0, 0, C_YELLOW, "%3.0f%% %2.0ffps %4.1fms 68k%4.1f z80%4.1f", speed, fps, emu_ms, sek_ms, zet_ms);
+            if (toast_on) draw_text(0, 0, C_WHITE, "%s", toast);
+            else draw_text(0, 0, C_YELLOW, "%3.0f%% %2.0ffps %4.1fms 68k%4.1f z80%4.1f", speed, fps, emu_ms, sek_ms, zet_ms);
             gsKit_TexManager_invalidate(gsGlobal, &uiTex);
             gsKit_TexManager_bind(gsGlobal, &uiTex);
             float sx = gsGlobal->Width / (float)FB_W, sy = gsGlobal->Height / (float)FB_H;
@@ -1853,7 +1964,7 @@ static void menu_draw_list(void)
         draw_str(6, y, C_WHITE, 11, manu ? manu : "?"); y += 12;
         draw_str(6, y, C_ACC1, 11, "Sistema");      y += 9;
         draw_str(6, y, C_WHITE, 11, sys ? sys : "?"); y += 12;
-        if (!games[sel].parent_ok) draw_str(6, y, C_RED, 11, "Falta padre");
+        if (!games[sel].parent_ok) draw_str(6, y, C_YELLOW, 11, "Sin padre");
         else if (!games[sel].working) draw_str(6, y, C_GREY, 11, "No funciona");
         else draw_str(6, y, C_GREEN, 11, "Funciona");
     }
@@ -1867,7 +1978,6 @@ static void menu_draw_list(void)
         int idx = top + i;
         int y = LIST_Y + i * LIST_ROWH;
         u16 c = games[idx].working ? C_WHITE : C_GREY;
-        if (!games[idx].parent_ok) c = C_RED;
         if (idx == sel) {
             fill_rect(LIST_X - 2, y - 2, LIST_W + 2, LIST_ROWH, C_SELBG);
             fill_rect(LIST_X - 2, y - 2, 2, LIST_ROWH, C_ACC2);
@@ -1876,8 +1986,20 @@ static void menu_draw_list(void)
         draw_str(LIST_X + 4, y, c, maxch, GAME(idx).full);
     }
     if (game_count == 0) {
-        draw_str(LIST_X, LIST_Y, C_GREY, maxch, "No hay juegos en");
-        draw_str(LIST_X, LIST_Y + 12, C_GREY, maxch, "mass:/FBA/roms");
+        /* decir que ha pasado de verdad: sin carpeta, vacia o con nombres que no conoce */
+        int y = LIST_Y;
+        if (!dir_ok) {
+            y += 10 * draw_wrap(LIST_X, y, C_YELLOW, maxch, 3, "No existe la carpeta FBA/roms en el USB.") + 6;
+            draw_wrap(LIST_X, y, C_GREY, maxch, 5, "Tiene que estar en la raiz: FBA, dentro roms, y ahi los .zip.");
+        } else if (!zip_count) {
+            y += 10 * draw_wrap(LIST_X, y, C_YELLOW, maxch, 3, "No hay ningun .zip en FBA/roms.") + 6;
+            draw_strf(LIST_X, y, C_GREY, maxch, "Archivos vistos: %d", dir_files); y += 14;
+            draw_wrap(LIST_X, y, C_GREY, maxch, 5, "Los juegos van en .zip, sin descomprimir y sin subcarpetas.");
+        } else {
+            draw_strf(LIST_X, y, C_YELLOW, maxch, "%d zip, ninguno sirve:", zip_count); y += 14;
+            for (int i = 0; i < zip_count && i < 5; i++, y += 10) draw_strf(LIST_X, y, C_WHITE, maxch, " %s.zip", zips[i].name);
+            draw_wrap(LIST_X, y + 6, C_GREY, maxch, 6, "O el nombre no es el de FBA 0.2.97.44, o ese sistema no esta incluido. Lista completa en fba_log.txt.");
+        }
     }
 
     /* barra de desplazamiento */
@@ -1900,12 +2022,12 @@ static void menu_draw_list(void)
 }
 
 /* --- opciones --- */
-enum { OPT_VIDEO, OPT_SOUND, OPT_SKIP, OPT_GS, OPT_IDLE, OPT_68K, OPT_TVSYNC, OPT_POS, OPT_RESCAN, OPT_BACK, OPT_COUNT };
+enum { OPT_VIDEO, OPT_SIZE, OPT_SOUND, OPT_SKIP, OPT_GS, OPT_IDLE, OPT_68K, OPT_TVSYNC, OPT_POS, OPT_RESCAN, OPT_BACK, OPT_COUNT };
 
 static const char *opt_label(int i)
 {
     static const char *l[OPT_COUNT] = {
-        "Modo de video", "Sonido", "Saltar imagenes", "Dibujo por el GS", "Saltar esperas CPU",
+        "Modo de video", "Imagen", "Sonido", "Saltar frames", "Dibujo por el GS", "Saltar esperas CPU",
         "Nucleo 68000", "Ritmo de la tele", "Posicion imagen", "Buscar juegos", "Volver"
     };
     return l[i];
@@ -1916,27 +2038,29 @@ static void opt_value(int i, char *buf, int n)
     buf[0] = 0;
     switch (i) {
         case OPT_VIDEO:  snprintf(buf, n, "%s", vmodes[cur_vmode].name); break;
+        case OPT_SIZE:   snprintf(buf, n, "%s", cfg_size == 2 ? "Expandida" : "Normal"); break;
         case OPT_SOUND:  snprintf(buf, n, "%d Hz", core_rates[cfg_rate_idx]); break;
         case OPT_SKIP:   snprintf(buf, n, "%s", cfg_autoskip ? "Si" : "No"); break;
         case OPT_GS:     snprintf(buf, n, "%s", cfg_gs ? "Si" : "No"); break;
         case OPT_IDLE:   snprintf(buf, n, "%s", cfg_idle ? "Si" : "No"); break;
         case OPT_68K:    snprintf(buf, n, "%s", bSekC68KEnabled ? "C68K" : "Musashi"); break;
         case OPT_TVSYNC: snprintf(buf, n, "%s", g_hz < 55.0f ? "solo 60Hz" : (cfg_tvsync ? "Si" : "No")); break;
-        case OPT_POS:    snprintf(buf, n, "%d, %d", *cur_offx(), *cur_offy()); break;
+        case OPT_POS:    if (cfg_size == 2) snprintf(buf, n, "%s", cfg_edge_ok[edge_set()] ? "Ajustado" : "Sin hacer"); else snprintf(buf, n, "%d, %d", *cur_offx(), *cur_offy()); break;
     }
 }
 
 static const char *opt_help(int i)
 {
     switch (i) {
-        case OPT_VIDEO:  return "PAL 50 Hz, NTSC 60 Hz o 480p. Pide confirmacion.";
+        case OPT_VIDEO:  return "240p/288p: teles de tubo. 480p: por componentes. Pide confirmacion.";
+        case OPT_SIZE:   return "Estira la imagen. Si hay franjas a los lados, pon la tele en 16:9. L2 + R1.";
         case OPT_SOUND:  return "Menos Hz = menos trabajo para la consola. 22050 ayuda en los juegos pesados.";
-        case OPT_SKIP:   return "Si el juego va justo, se dibujan menos imagenes para mantener la velocidad.";
+        case OPT_SKIP:   return "No: se dibuja todo. Si: si va justo se salta imagenes. En el juego: L2 + X.";
         case OPT_GS:     return "El chip grafico dibuja los juegos que lo admiten (mucho mas rapido).";
         case OPT_IDLE:   return "No emula los ratos en que la CPU del juego solo espera.";
         case OPT_68K:    return "C68K es mas rapido. Musashi solo para probar si un juego falla.";
         case OPT_TVSYNC: return "A 60 Hz, un frame del juego por cada refresco de la tele.";
-        case OPT_POS:    return "X para ajustar con la cruceta. CUADRADO centra.";
+        case OPT_POS:    return cfg_size == 2 ? "X: marcar los bordes de tu tele para que no sobre ni falte imagen." : "X para ajustar con la cruceta. CUADRADO centra.";
         case OPT_RESCAN: return "Vuelve a leer la carpeta FBA/roms del USB.";
         default:         return "Volver a la lista de juegos.";
     }
@@ -1957,7 +2081,7 @@ static void menu_draw_options(void)
             fill_rect(LIST_X - 2, y - 2, 2, LIST_ROWH, C_ACC2);
             c = C_YELLOW;
         }
-        draw_str(LIST_X + 4, y, c, 18, opt_label(i));
+        draw_str(LIST_X + 4, y, c, 18, i == OPT_POS && cfg_size == 2 ? "Ajustar bordes" : opt_label(i));
         opt_value(i, v, sizeof(v));
         if (v[0]) draw_str(LIST_X + 4 + 18 * 8, y, C_ACC1, 9, v);
     }
@@ -1975,19 +2099,69 @@ static void menu_draw(void)
     else menu_draw_list();
 }
 
+/* Pantalla para marcar los bordes: dos esquinas que se llevan con la cruceta
+   hasta que se ven justo en el borde de la tele */
+static void adjust_edges(void)
+{
+    int corner = 0, hold = 0;
+    int old[4]; memcpy(old, cfg_edge[edge_set()], sizeof(old));
+    pad_now[0] = pad_prev[0] = 0xffff;
+    while (1) {
+        pad_update();
+        if (PRESSED(PAD_CIRCLE)) { memcpy(cfg_edge[edge_set()], old, sizeof(old)); return; }
+        if (PRESSED(PAD_CROSS)) { if (corner) break; corner = 1; }
+        if (PRESSED(PAD_SQUARE)) corner ^= 1;
+        if (pad_now[0] & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)) {
+            if (hold == 0 || (hold > 15 && (hold & 1) == 0))
+                edge_move(corner, !!(pad_now[0] & PAD_RIGHT) - !!(pad_now[0] & PAD_LEFT), !!(pad_now[0] & PAD_DOWN) - !!(pad_now[0] & PAD_UP));
+            hold++;
+        } else hold = 0;
+
+        fill_rect(0, 0, FB_W, FB_H, C_BG);
+        logo_w = 0;
+        draw_str(40, 70, C_YELLOW, 32, "Ajustar los bordes de la tele");
+        draw_wrap(40, 90, C_WHITE, 30, 5, corner ? "Paso 2 de 2: con la cruceta, lleva la esquina de ABAJO a la DERECHA justo al borde de la tele."
+                                                : "Paso 1 de 2: con la cruceta, lleva la esquina de ARRIBA a la IZQUIERDA justo al borde de la tele.");
+        draw_wrap(40, 140, C_GREY, 30, 3, "La linea amarilla debe verse entera y pegada al marco de la tele.");
+        draw_str(40, 176, C_ACC1, 32, corner ? "X: guardar   CUADRADO: otra esquina" : "X: siguiente   O: cancelar");
+
+        gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
+        draw_texture(&uiTex, FB_W, FB_H, 0, 4.0f / 3.0f, video_lowres());
+        float x0, y0, x1, y1, th = video_lowres() ? 2 : 4;
+        edge_rect(&x0, &y0, &x1, &y1);
+        u64 dim = GS_SETREG_RGBAQ(0x30, 0x60, 0x90, 0x80, 0), on = GS_SETREG_RGBAQ(0xff, 0xd0, 0x00, 0x80, 0);
+        u64 a = corner ? dim : on, b = corner ? on : dim;
+        gsKit_prim_sprite(gsGlobal, x0, y0, x1, y0 + th, 3, a);          /* arriba e izquierda */
+        gsKit_prim_sprite(gsGlobal, x0, y0, x0 + 5, y1, 3, a);
+        gsKit_prim_sprite(gsGlobal, x0, y1 - th, x1, y1, 3, b);          /* abajo y derecha */
+        gsKit_prim_sprite(gsGlobal, x1 - 5, y0, x1, y1, 3, b);
+        video_flip();
+    }
+    cfg_edge_ok[edge_set()] = 1;
+}
+
 /* cambia el valor de una opcion: dir = +1/-1 (derecha/izquierda), 0 = X */
 static void opt_change(int i, int dir)
 {
     int d = dir ? dir : 1;
     switch (i) {
         case OPT_VIDEO:  change_video_mode(); break;
+        case OPT_SIZE:
+            cfg_size = 3 - cfg_size;
+            if ((cfg_size == 2 && cur_vmode != 2) != video_full) {
+                video_set_mode(cur_vmode);
+                measure_hz(); measure_hz_pending = 0;      /* aqui se sabe si hay que forzar los 60 Hz */
+            }
+            if (cfg_size == 2 && !cfg_edge_ok[edge_set()]) adjust_edges();       /* la primera vez */
+            video_save_mode();
+            break;
         case OPT_SOUND:  cfg_rate_idx = (cfg_rate_idx + NUM_CORE_RATES + d) % NUM_CORE_RATES; video_save_mode(); break;
         case OPT_SKIP:   cfg_autoskip ^= 1; video_save_mode(); break;
         case OPT_GS:     cfg_gs ^= 1; video_save_mode(); break;
         case OPT_IDLE:   cfg_idle ^= 1; video_save_mode(); break;
         case OPT_68K:    bSekC68KEnabled ^= 1; video_save_mode(); break;
         case OPT_TVSYNC: cfg_tvsync ^= 1; video_save_mode(); break;
-        case OPT_POS:    if (!dir) pos_adjust = 1; break;
+        case OPT_POS:    if (!dir) { if (cfg_size == 2) { adjust_edges(); video_save_mode(); } else pos_adjust = 1; } break;
         case OPT_RESCAN:
             if (!dir) {
                 ui_message("Buscando juegos", "Leyendo mass:/FBA/roms ...", C_WHITE);
@@ -2033,7 +2207,7 @@ int main(int argc, char *argv[])
     for (int i = 0; i < g_irx_count; i++) logf_("IRX %-12s %d\n", g_irx[i].name, g_irx[i].id);
 
     int m = video_load_mode();
-    if (m >= 0 && m != cur_vmode) video_set_mode(m);
+    if ((m >= 0 && m != cur_vmode) || (cfg_size == 2 && !video_full && cur_vmode != 2)) video_set_mode(m >= 0 ? m : cur_vmode);
     else video_apply_offset();
 
     audio_init();

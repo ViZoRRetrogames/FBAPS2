@@ -1067,6 +1067,21 @@ INLINE void refresh_EG(YM2151Operator * op)
 
 
 /* write a register on YM2151 chip number 'n' */
+/* PS2: los juegos se emulan a trozos de varias lineas, y muchos programas de sonido paran y arrancan
+   otra vez el temporizador en cada interrupcion. Contando desde ese momento, el retraso de cada trozo
+   se sumaria siempre y la musica iria lenta: el nuevo periodo se cuenta desde que de verdad vencio. */
+static struct { UINT32 at; int fresh; } ym_exp[2];	/* 0 = A, 1 = B; en muestras */
+static UINT32 ym_now, ym_blk;
+#define YM_LATENCY	(3 << (TIMER_SH - 1))		/* lo que tarda de verdad el programa en rearmarlo: ~50 us */
+
+static int ym_late(int t)
+{
+	UINT32 d = ym_now - ym_exp[t].at;
+	int ok = ym_exp[t].fresh && d > 1 && d <= 160;
+	ym_exp[t].fresh = 0;
+	return ok ? (int)((d << TIMER_SH) - YM_LATENCY) : 0;
+}
+
 void YM2151WriteReg(int n, int r, int v)
 {
 	YM2151 *chip = &YMPSG[n];
@@ -1158,7 +1173,7 @@ void YM2151WriteReg(int n, int r, int v)
 					if (!chip->tim_B)
 					{
 						chip->tim_B = 1;
-						chip->tim_B_val = chip->tim_B_tab[ chip->timer_B_index ];
+						chip->tim_B_val = chip->tim_B_tab[ chip->timer_B_index ] - (chip->timer_sync_on ? 0 : ym_late(1));
 					}
 				}
 				//#endif
@@ -1193,7 +1208,7 @@ void YM2151WriteReg(int n, int r, int v)
 					if (!chip->tim_A)
 					{
 						chip->tim_A = 1;
-						chip->tim_A_val = chip->tim_A_tab[ chip->timer_A_index ];
+						chip->tim_A_val = chip->tim_A_tab[ chip->timer_A_index ] - ym_late(0);
 					}
 				}
 				//#endif
@@ -2910,6 +2925,7 @@ static void ymb_block(SAMP *bufL, SAMP *bufR, INT32 length)
 			PSG->tim_A_val -= (1 << TIMER_SH);
 			if (PSG->tim_A_val <= 0) {
 				PSG->tim_A_val += PSG->tim_A_tab[PSG->timer_A_index];
+				ym_exp[0].at = ym_blk + i + 1; ym_exp[0].fresh = 1;
 				if (PSG->irq_enable & 0x04) {
 					int oldstate = PSG->status & 3;
 					PSG->status |= 1;
@@ -2954,6 +2970,7 @@ static void ymb_block(SAMP *bufL, SAMP *bufR, INT32 length)
 			YM2151Operator *op = &PSG->oper[c * 4];	/* en silencio: solo avanza la fase */
 			op[0].phase += op[0].freq * length; op[1].phase += op[1].freq * length;
 			op[2].phase += op[2].freq * length; op[3].phase += op[3].freq * length;
+			op->fb_out_curr = op->fb_out_prev = op->mem_value = 0;	/* sin restos de la nota anterior */
 		}
 	}
 
@@ -2982,6 +2999,8 @@ void YM2151UpdateOne(int num, INT16 **buffers, int length)
 
 	PSG = &YMPSG[num];
 
+	ym_blk = ym_now; ym_now += length;
+
 //#ifdef USE_MAME_TIMERS
 		/* ASG 980324 - handled by real timers now */
 //#else
@@ -2994,6 +3013,7 @@ void YM2151UpdateOne(int num, INT16 **buffers, int length)
 				PSG->tim_B_val -= ( length << TIMER_SH );
 			if (PSG->tim_B_val<=0)
 			{
+				ym_exp[1].at = ym_now - ((UINT32)(-PSG->tim_B_val) >> TIMER_SH); ym_exp[1].fresh = 1;
 				PSG->tim_B_val += PSG->tim_B_tab[ PSG->timer_B_index ];
 				if ( PSG->irq_enable & 0x08 )
 				{
@@ -3007,7 +3027,7 @@ void YM2151UpdateOne(int num, INT16 **buffers, int length)
 //#endif
 
 	if (!PSG->csm_req && !(PSG->irq_enable & 0x80)) {
-		for (i = 0; i < length; i += YMB) ymb_block((SAMP*)bufL + i, (SAMP*)bufR + i, (length - i) > YMB ? YMB : (length - i));
+		for (i = 0; i < length; i += YMB) ymb_block((SAMP*)bufL + i, (SAMP*)bufR + i, (length - i) > YMB ? YMB : (length - i)), ym_blk += YMB;
 		return;
 	}
 
@@ -3081,6 +3101,7 @@ void YM2151UpdateOne(int num, INT16 **buffers, int length)
 				if (PSG->tim_A_val <= 0)
 				{
 					PSG->tim_A_val += PSG->tim_A_tab[ PSG->timer_A_index ];
+					ym_exp[0].at = ym_blk + i + 1; ym_exp[0].fresh = 1;
 					if (PSG->irq_enable & 0x04)
 					{
 						int oldstate = PSG->status & 3;

@@ -196,7 +196,7 @@ static UINT32 backfire_read_long(UINT32 address)
 			UINT32 ret = 0;
 			ret |= EEPROMRead() << 24;
 			ret |= (DrvInputs[2] & 0xbf) << 16;
-			ret |= deco16_vblank;
+			SEK_STABLE_READ(); ret |= deco16_vblank;
 			ret |= DrvInputs[0];
 			ret |= vblnk;
 			return ret;

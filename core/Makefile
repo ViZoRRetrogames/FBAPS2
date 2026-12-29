@@ -85,7 +85,8 @@ clean:
 	rm -rf obj libfbacommon.a libfba_*.a
 
 # Sonido: constantes decimales en precision simple (la PS2 solo tiene FPU de 32 bits)
-$(filter obj/$(S)/burn/snd/%,$(OBJS)): OPT += -fsingle-precision-constant
+# (los chips FM no: solo calculan tablas al arrancar y con doble precision salen exactas)
+$(filter-out obj/$(S)/burn/snd/fm.o obj/$(S)/burn/snd/ym2151.o,$(filter obj/$(S)/burn/snd/%,$(OBJS))): OPT += -fsingle-precision-constant
 
 # recompilar lo que use una cabecera cuando la cabecera cambie
 -include $(shell find obj obja -name "*.d" 2>/dev/null)

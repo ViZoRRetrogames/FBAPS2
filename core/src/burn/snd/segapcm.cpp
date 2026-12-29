@@ -42,9 +42,10 @@ static void SegaPCMUpdateOne(INT32 nChip, INT32 nLength)
 			UINT8 End = Regs[6] + 1;
 			INT32 i;
 			
+			// PS2: registros en variables; dentro del trozo no cambian
+			const INT32 nStep = (Regs[7] * Chip[nChip]->UpdateStep) >> 16, vl = Regs[2], vr = Regs[3];
+			INT32 *l = Left[nChip], *r = Right[nChip];
 			for (i = 0; i < nLength; i++) {
-				INT8 v = 0;
-
 				if ((Addr >> 16) == End) {
 					if (Regs[0x86] & 2) {
 						Regs[0x86] |= 1;
@@ -54,11 +55,11 @@ static void SegaPCMUpdateOne(INT32 nChip, INT32 nLength)
 					}
 				}
 
-				v = Rom[Addr >> 8] - 0x80;
+				const INT32 v = Rom[Addr >> 8] - 0x80;
 
-				Left[nChip][i] += v * Regs[2];
-				Right[nChip][i] += v * Regs[3];
-				Addr = (Addr + ((Regs[7] * Chip[nChip]->UpdateStep) >> 16)) & 0xffffff;
+				l[i] += v * vl;
+				r[i] += v * vr;
+				Addr = (Addr + nStep) & 0xffffff;
 			}
 
 			Regs[0x84] = Addr >> 8;
@@ -78,6 +79,16 @@ void SegaPCMUpdate(INT16* pSoundBuf, INT32 nLength)
 		SegaPCMUpdateOne(i, nLength);
 	}
 	
+	if (nNumChips == 0 && Chip[0]->Volume[0] == 1.0f && Chip[0]->Volume[1] == 1.0f && Chip[0]->OutputDir[0] == BURN_SND_ROUTE_LEFT && Chip[0]->OutputDir[1] == BURN_SND_ROUTE_RIGHT) {
+		const INT32 *l = Left[0], *r = Right[0];	// PS2: el caso normal, sin decimales ni preguntas
+		for (INT32 i = 0; i < nLength; i++, pSoundBuf += 2) {
+			INT32 a = BURN_SND_CLIP(l[i]), b = BURN_SND_CLIP(r[i]);
+			pSoundBuf[0] = BURN_SND_CLIP(pSoundBuf[0] + a);
+			pSoundBuf[1] = BURN_SND_CLIP(pSoundBuf[1] + b);
+		}
+		return;
+	}
+
 	for (INT32 i = 0; i < nLength; i++) {
 		INT32 nLeftSample = 0;
 		INT32 nRightSample = 0;

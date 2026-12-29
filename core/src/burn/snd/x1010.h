@@ -16,7 +16,7 @@ struct x1_010_info
 	UINT32 env_offset[SETA_NUM_CHANNELS];
 	UINT32 base_clock;
 	UINT32 sound_banks[SETA_NUM_BANKS];
-	double gain[2];
+	float gain[2];	// PS2: precision simple (la doble va por software)
 	INT32 output_dir[2];
 };
 

@@ -40,7 +40,7 @@ extern "C" void bmain(void){
   if(play){ if(in[0])*in[0]=f>=play&&f<play+10; if(in[1])*in[1]=f>=play+100&&f<play+110; if(in[2])*in[2]=f>=play+400&&(f/90)%3!=2; if(in[3])*in[3]=f>=play+100&&(f%20)<4; if(in[4])*in[4]=f>=play+400&&(f%150)<3; if(CFG("PLAY2",0)){ if(in[0]&&f>play+600)*in[0]=(f%400)<8; if(in[1]&&f>play+600)*in[1]=(f%400)>=60&&(f%400)<70; if(in[2])*in[2]=f>=play+400&&(f/60)%4!=3; if(in[5])*in[5]=f>play+400&&(f/40)%5==1; if(in[6])*in[6]=f>play+400&&(f/40)%5==3; } }
   if(f==t0) host(1,0,0,0x7F05); if(pf&&f==pf) host(0,0,0,0x7F06);
   int dr=ev==0?0:(f%ev)==0; pBurnPS2Direct32=NULL; nPS2GsReady=0; pBurnDraw=dr?fb:NULL; nProfSekTicks=nProfZetTicks=0;
-  UINT32 a=T(); BurnDrvFrame(); float ms=(T()-a)/294912.0f; if(dr&&nPS2GsReady){ a=T(); gsr_render(); gsm+=(T()-a)/294912.0f; } if(f>=t0){ if(dr){sd+=ms;nd++;}else{sn+=ms;nn++;} sk+=nProfSekTicks/294912.0f; zt+=nProfZetTicks/294912.0f; }
+  UINT32 a=T(); BurnDrvFrame(); float ms=(T()-a)/294912.0f; if(CFG("DUMPSND",0)) host((int)pBurnSoundOut,nBurnSoundLen*4,0,0x7F09); if(dr&&nPS2GsReady){ a=T(); gsr_render(); gsm+=(T()-a)/294912.0f; } if(f>=t0){ if(dr){sd+=ms;nd++;}else{sn+=ms;nn++;} sk+=nProfSekTicks/294912.0f; zt+=nProfZetTicks/294912.0f; }
   if(f<5&&t0==0) P("F %d %.1f\n",f+1,ms);
   if(pf&&f+1==pt) { host(pt-pf,0,0,0x7F07); }
   if(f>=t0&&(f+1-t0)%step==0){ int n=nd+nn; P("S %d %d dib %.2f sin %.2f 68k %.2f z80 %.2f | gs %.2f kon %.2f ym %.2f k53260 %.2f idle %.2f\n",f+1-step,f+1,nd?(float)(sd/nd):0,nn?(float)(sn/nn):0,(float)(sk/n),(float)(zt/n),nd?(float)(gsm/nd):0,nProfSlot[8]/294912.0f/n,nProfSlot[9]/294912.0f/n,nProfSlot[10]/294912.0f/n,(ps2cpu_idle_cycles-ic)*60.0f/n/1e6f); ic=ps2cpu_idle_cycles; memset(nProfSlot,0,sizeof nProfSlot); sd=sn=sk=zt=gsm=0; nd=nn=0; }

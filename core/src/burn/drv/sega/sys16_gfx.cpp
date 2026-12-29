@@ -3388,6 +3388,9 @@ INT32 OutrunRender()
 	}
 
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (RoadGsRender(0)) { if (System16HasGears) BurnShiftRender(); return 0; }
+#endif
 	System16BCreateTileMaps();
 	
 	System16CalcPalette();
@@ -3416,6 +3419,9 @@ INT32 ShangonRender()
 	BurnTransferClear();
 
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (RoadGsRender(2)) return 0;
+#endif
 	System16BAltCreateTileMaps();
 	
 	System16CalcPalette();
@@ -3445,6 +3451,9 @@ INT32 XBoardRender()
 	}
 
 	System16BUpdateTileValues();
+#if defined(BUILD_PS2)
+	if (RoadGsRender(1)) return 0;
+#endif
 	System16BCreateTileMaps();
 	
 	System16CalcPalette();

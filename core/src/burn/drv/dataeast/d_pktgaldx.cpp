@@ -4,6 +4,7 @@
 #include "tiles_generic.h"
 #include "m68000_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "msm6295.h"
 
 static UINT8 *AllMem;
@@ -170,7 +171,7 @@ static UINT16 __fastcall pktgaldx_read_word(UINT32 address)
 			return MSM6295Read(1);
 
 		case 0x167db2:
-			return (DrvInputs[0] & 0xfff7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[0] & 0xfff7) | (deco16_vblank & 0x08));
 
 		case 0x167c4c:
 			return (DrvDips[1] << 8) | (DrvDips[0] << 0);
@@ -202,7 +203,7 @@ static UINT8 __fastcall pktgaldx_read_byte(UINT32 address)
 
 		case 0x167db2:
 		case 0x167db3:
-			return (DrvInputs[0] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[0] & 0xf7) | (deco16_vblank & 0x08));
 
 		case 0x167c4c:
 			return DrvDips[1];
@@ -345,6 +346,7 @@ static INT32 DrvInit()
 	MSM6295SetRoute(1, 0.60, BURN_SND_ROUTE_BOTH);
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, 0x200000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -440,6 +442,7 @@ static void draw_sprites()
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		deco16_palette_recalculate(DrvPalette, DrvPalRAM);
 		DrvRecalc = 0;
@@ -447,9 +450,7 @@ static INT32 DrvDraw()
 
 	deco16_pf12_update();
 
-	for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
-		pTransDraw[i] = 00;
-	}
+	BurnTransferClear((UINT16)00);
 
 	if (nBurnLayer & 1) deco16_draw_layer(1, pTransDraw, 0);
 
@@ -486,7 +487,8 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (i != 240 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 
 		if (i == 240) deco16_vblank = 0x08;
 	}

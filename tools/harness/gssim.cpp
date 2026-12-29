@@ -21,7 +21,7 @@ static Surf &surf(u32 block, int psm) { return surfs[((u64)block << 8) | psm]; }
 static u64 r_bitbltbuf, r_trxpos, r_trxreg;
 static int xfer_x, xfer_y, xfer_left;
 static u64 r_zbuf, r_prim, r_rgbaq, r_uv, r_frame, r_scissor, r_xyoff, r_test, r_alpha, r_tex0, r_texa, r_texclut;
-static u16 clut[16];
+static u16 clut[256];
 static int nvert; static u64 vxyz[2], vuv[2];
 int gssim_pixels = 0, gssim_errors = 0;
 
@@ -40,6 +40,7 @@ static void image_data(const u64 *q, int nqw)
 		xfer_left--;
 	};
 	if (dpsm == 0x14) for (int i = 0; i < nbytes; i++) { put(b[i] & 15); put(b[i] >> 4); }
+	else if (dpsm == 0x13) for (int i = 0; i < nbytes; i++) put(b[i]);
 	else if (dpsm == 0x02) for (int i = 0; i < nbytes; i += 2) put(b[i] | (b[i + 1] << 8));
 	else if (dpsm == 0x00) for (int i = 0; i < nbytes; i += 4) put(*(const u32 *)(b + i));
 	else gssim_errors++;
@@ -69,7 +70,7 @@ static void draw_sprite()
 	int tbp = r_tex0 & 0x3fff, tpsm = (r_tex0 >> 20) & 0x3f, tcc = (r_tex0 >> 34) & 1, tfx = (r_tex0 >> 35) & 3;
 	int ta0 = r_texa & 0xff, aem = (r_texa >> 15) & 1, ta1 = (r_texa >> 32) & 0xff;
 	int U0 = vuv[0] & 0x3fff, V0 = (vuv[0] >> 16) & 0x3fff, U1 = vuv[1] & 0x3fff, V1 = (vuv[1] >> 16) & 0x3fff;
-	if (tme && (tpsm != 0x14 || tfx != 1 || !tcc || aem)) gssim_errors++;
+	if (tme && ((tpsm != 0x14 && tpsm != 0x13 && tpsm != 0x02) || tfx != 1 || !tcc || aem)) gssim_errors++;
 	if (abe && (r_alpha & 0xff) != 0x44) gssim_errors++;	// A=Cs B=Cd C=As D=Cd
 	Surf *tex = tme ? &surf(tbp, tpsm) : NULL;
 	for (int y = y0; y < y1; y++) {
@@ -81,8 +82,8 @@ static void draw_sprite()
 				long long nu = (long long)U0 * (x1 - x0) + (long long)(U1 - U0) * (x - x0);
 				long long nv = (long long)V0 * (y1 - y0) + (long long)(V1 - V0) * (y - y0);
 				int tu = (int)(nu / ((x1 - x0) * 16)), tv = (int)(nv / ((y1 - y0) * 16));
-				u32 idx = tex->px[tv * 2048 + tu] & 15;
-				u16 c = clut[idx];
+				u32 idx = tex->px[tv * 2048 + tu];
+				u16 c = (tpsm == 0x02) ? (u16)idx : clut[tpsm == 0x13 ? idx & 255 : idx & 15];
 				r = (c & 31) << 3; g = ((c >> 5) & 31) << 3; b = ((c >> 10) & 31) << 3;
 				a = (c & 0x8000) ? ta1 : ta0;
 			} else {
@@ -132,7 +133,8 @@ static void write_reg(int reg, u64 v)
 				int cbw = r_texclut & 0x3f, cou = (r_texclut >> 6) & 0x3f, cov = (r_texclut >> 12) & 0x3ff;
 				if (cbw != 4) gssim_errors++;
 				Surf &cs = surf(cbp, 0x02);
-				for (int i = 0; i < 16; i++) clut[i] = (u16)cs.px[cov * 2048 + cou * 16 + i];
+				if (((v >> 20) & 0x3f) == 0x13 && cou) gssim_errors++;
+				for (int i = 0; i < (((v >> 20) & 0x3f) == 0x13 ? 256 : 16); i++) clut[i] = (u16)cs.px[cov * 2048 + cou * 16 + i];
 			}
 			break;
 		case 0x19: r_xyoff = v; break;

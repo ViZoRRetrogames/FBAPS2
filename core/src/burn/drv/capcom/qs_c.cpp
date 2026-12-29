@@ -273,6 +273,41 @@ void QscWrite(INT32 a, INT32 d)
 	}
 }
 
+// PS2: las ganancias son numeros de doble precision, que la consola calcula por
+// software; lo normal (izquierda y derecha al 100%) se hace con enteros
+static void QscOutput(INT32 nLen)
+{
+	if (QsndGain[0] == 1.0 && QsndGain[1] == 1.0 && QsndOutputDir[0] == BURN_SND_ROUTE_LEFT && QsndOutputDir[1] == BURN_SND_ROUTE_RIGHT) {
+		INT16 *d = pBurnSoundOut + (nPos << 1);
+		const INT32 *t = Qs_s;
+		for (INT32 i = nLen * 2; i > 0; i--) { INT32 v = *t++ >> 8; *d++ = BURN_SND_CLIP(v); }
+		return;
+	}
+
+	INT16 *pDest = pBurnSoundOut + (nPos << 1);
+	INT32 *pSrc = Qs_s;
+	for (INT32 i = 0; i < nLen; i++) {
+		INT32 nLeftSample = 0, nRightSample = 0;
+			
+		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
+			nLeftSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
+		}
+		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
+			nRightSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
+		}
+			
+		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
+			nLeftSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
+		}
+		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
+			nRightSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
+		}
+			
+		pDest[(i << 1) + 0] = BURN_SND_CLIP(nLeftSample);
+		pDest[(i << 1) + 1] = BURN_SND_CLIP(nRightSample);
+	}
+}
+
 INT32 QscUpdate(INT32 nEnd)
 {
 	INT32 nLen;
@@ -296,84 +331,71 @@ INT32 QscUpdate(INT32 nEnd)
 	memset(Qs_s, 0, nLen * 2 * sizeof(INT32));
 
 	if (nInterpolation < 3) {
-
-		// Go through all channels
+		// PS2: el tramo normal de cada sonido (lejos del final) va en un bucle corto
+		// con todo en registros; el final y la repeticion, paso a paso como siempre
 		for (INT32 c = 0; c < 16; c++) {
+			struct QChan_s *q = &QChan[c];
+			if (!q->bKey) continue;
 
-			// If the channel is playing, add the samples to the buffer
-			if (QChan[c].bKey) {
-				INT32 VolL = (QChan[c].nMasterVolume * QChan[c].nVolume[0]) >> 8;
-				INT32 VolR = (QChan[c].nMasterVolume * QChan[c].nVolume[1]) >> 8;
-				INT32* pTemp = Qs_s;
-				INT32 i = nLen;
-				INT32 s, p;
+			const INT32 VolL = (q->nMasterVolume * q->nVolume[0]) >> 8;
+			const INT32 VolR = (q->nMasterVolume * q->nVolume[1]) >> 8;
+			const INT8 *bank = q->PlayBank;
+			const INT32 adv = q->nAdvance, lim = q->nEnd - 0x1000;
+			INT32* pTemp = Qs_s;
+			INT32 i = nLen;
 
-				if (QChan[c].bKey & 2) {
-					QChan[c].bKey &= ~2;
-					QChan[c].nPos = QChan[c].nPlayStart;
+			if (q->bKey & 2) {
+				q->bKey &= ~2;
+				q->nPos = q->nPlayStart;
+			}
+			INT32 pos = q->nPos;
+
+			while (i > 0) {
+				if (pos < lim) {
+					INT32 n = i;
+					if (adv > 0) { INT32 m = (lim - pos + adv - 1) / adv; if (m < n) n = m; }
+					else if (adv < 0) n = 1;
+					i -= n;
+					do {
+						const INT32 p = (pos >> 12) & 0xFFFF;
+						const INT32 s0 = bank[p], d = (pos & 0xfff) * (bank[p + 1] - s0);
+						const INT32 s = s0 * 64 + ((d + ((d >> 31) & 63)) >> 6);
+						pTemp[0] += (s * VolL) >> 3;
+						pTemp[1] += (s * VolR) >> 3;
+						pTemp += 2;
+						pos += adv;
+						if (n == 1) q->nEndBuffer[0] = bank[p + 1];
+					} while (--n);
+					continue;
 				}
 
-				while (i--) {
-
-					p = (QChan[c].nPos >> 12) & 0xFFFF;
-
-					// Check for end of sample
-					if (QChan[c].nPos >= (QChan[c].nEnd - 0x01000)) {
-						if (QChan[c].nLoop) {						// Loop sample
-							if (QChan[c].nPos < QChan[c].nEnd) {
-								QChan[c].nEndBuffer[0] = QChan[c].PlayBank[(QChan[c].nEnd - QChan[c].nLoop) >> 12];
-							} else {
-								QChan[c].nPos = QChan[c].nEnd - QChan[c].nLoop + (QChan[c].nPos & 0x0FFF);
-								p = (QChan[c].nPos >> 12) & 0xFFFF;
-							}
-						} else {
-							if (QChan[c].nPos < QChan[c].nEnd) {
-								QChan[c].nEndBuffer[0] = QChan[c].PlayBank[p];
-							} else {
-								QChan[c].bKey = 0;					// Quit playing
-								break;
-							}
-						}
+				INT32 p = (pos >> 12) & 0xFFFF;
+				if (q->nLoop) {						// Loop sample
+					if (pos < q->nEnd) {
+						q->nEndBuffer[0] = bank[(q->nEnd - q->nLoop) >> 12];
 					} else {
-						QChan[c].nEndBuffer[0] = QChan[c].PlayBank[p + 1];
+						pos = q->nEnd - q->nLoop + (pos & 0x0FFF);
+						p = (pos >> 12) & 0xFFFF;
 					}
-
-					// Interpolate sample
-					s = QChan[c].PlayBank[p] * (1 << 6) + ((QChan[c].nPos) & ((1 << 12) - 1)) * (QChan[c].nEndBuffer[0] - QChan[c].PlayBank[p]) / (1 << 6);
-
-					// Add to the sound currently in the buffer
-					pTemp[0] += (s * VolL) >> 3;
-					pTemp[1] += (s * VolR) >> 3;
-
-					pTemp += 2;
-
-					QChan[c].nPos += QChan[c].nAdvance;				// increment sample position based on pitch
+				} else {
+					if (pos < q->nEnd) {
+						q->nEndBuffer[0] = bank[p];
+					} else {
+						q->bKey = 0;					// Quit playing
+						break;
+					}
 				}
+				const INT32 s = bank[p] * (1 << 6) + (pos & 0xfff) * (q->nEndBuffer[0] - bank[p]) / (1 << 6);
+				pTemp[0] += (s * VolL) >> 3;
+				pTemp[1] += (s * VolR) >> 3;
+				pTemp += 2;
+				pos += adv;
+				i--;
 			}
+			q->nPos = pos;
 		}
 
-		INT16 *pDest = pBurnSoundOut + (nPos << 1);
-		INT32 *pSrc = Qs_s;
-		for (INT32 i = 0; i < nLen; i++) {
-			INT32 nLeftSample = 0, nRightSample = 0;
-			
-			if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-				nLeftSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
-			}
-			if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-				nRightSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
-			}
-			
-			if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-				nLeftSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
-			}
-			if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-				nRightSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
-			}
-			
-			pDest[(i << 1) + 0] = BURN_SND_CLIP(nLeftSample);
-			pDest[(i << 1) + 1] = BURN_SND_CLIP(nRightSample);
-		}
+		QscOutput(nLen);
 		nPos = nEnd;
 
 		return 0;
@@ -463,28 +485,7 @@ INT32 QscUpdate(INT32 nEnd)
 		}
 	}
 	
-	INT16 *pDest = pBurnSoundOut + (nPos << 1);
-	INT32 *pSrc = Qs_s;
-	for (INT32 i = 0; i < nLen; i++) {
-		INT32 nLeftSample = 0, nRightSample = 0;
-			
-		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
-		}
-		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_1] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)((pSrc[(i << 1) + 0] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_1]);
-		}
-			
-		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
-		}
-		if ((QsndOutputDir[BURN_SND_QSND_OUTPUT_2] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)((pSrc[(i << 1) + 1] >> 8) * QsndGain[BURN_SND_QSND_OUTPUT_2]);
-		}
-			
-		pDest[(i << 1) + 0] = BURN_SND_CLIP(nLeftSample);
-		pDest[(i << 1) + 1] = BURN_SND_CLIP(nRightSample);
-	}
+	QscOutput(nLen);
 	nPos = nEnd;	
 
 	return 0;

@@ -5,6 +5,7 @@
 #include "m68000_intf.h"
 #include "h6280_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "burn_ym2203.h"
 #include "msm6295.h"
 
@@ -198,7 +199,7 @@ static UINT16 __fastcall vaportra_main_read_word(UINT32 address)
 			return DrvInputs[0];
 
 		case 0x100002:
-			return (DrvInputs[1] & 0xfff7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0xfff7) | (deco16_vblank & 0x08));
 
 		case 0x100004:
 			return (DrvDips[1] << 8) | (DrvDips[0] << 0);
@@ -231,7 +232,7 @@ static UINT8 __fastcall vaportra_main_read_byte(UINT32 address)
 
 		case 0x100002:
 		case 0x100003:
-			return (DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0xf7) | (deco16_vblank & 0x08));
 
 		case 0x100004:
 			return DrvDips[1];
@@ -411,6 +412,7 @@ static INT32 DrvInit(INT32 type)
 	deco16_music_tempofix = 1;
 
 	GenericTilesInit();
+	deco16GsInit(0x500, DrvGfxROM3, 0x200000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -520,6 +522,7 @@ static void draw_sprites(INT32 pri)
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		DrvPaletteRecalc();
 		DrvRecalc = 0;
@@ -571,7 +574,8 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (i != 206 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 		if (i == 206) {
@@ -579,7 +583,7 @@ static INT32 DrvFrame()
 			SekSetIRQLine(6, CPU_IRQSTATUS_AUTO);
 		}
 
-		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
+		if (pBurnSoundOut) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);

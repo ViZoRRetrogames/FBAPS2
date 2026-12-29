@@ -2484,6 +2484,8 @@ static UINT8 __fastcall Dec068KReadByte(UINT32 a)
 
 	if ((a&0xfffff0) == 0x804030) return 0; // nop?
 
+	if (a >= 0x30c000 && a <= 0x30c005) SEK_STABLE_READ();	// mandos, interruptores y vblank
+
 	switch (a) {
 		case 0x30c000: {
 			return 0xff - DrvInput[1];
@@ -2494,6 +2496,7 @@ static UINT8 __fastcall Dec068KReadByte(UINT32 a)
 		}
 		
 		case 0x30c003: {
+			SEK_STABLE_READ();
 			return (0x7f - DrvInput[2]) | ((DrvVBlank) ? 0x80 : 0x00);
 		}
 		
@@ -2588,12 +2591,15 @@ static UINT16 __fastcall Dec068KReadWord(UINT32 a)
 		return dialRotation((a - 0x300000) / 8);
 	}
 	
+	if (a >= 0x30c000 && a <= 0x30c005) SEK_STABLE_READ();	// mandos, interruptores y vblank
+	
 	switch (a) {
 		case 0x30c000: {
 			return ((0xff - DrvInput[1]) << 8) | (0xff - DrvInput[0]);
 		}
 		
 		case 0x30c002: {
+			SEK_STABLE_READ();
 			return (0xff7f - DrvInput[2]) | ((DrvVBlank) ? 0x80 : 0x00);
 		}
 		
@@ -2602,7 +2608,7 @@ static UINT16 __fastcall Dec068KReadWord(UINT32 a)
 		}
 		
 		case 0x30c008: {
-			if (realMCU) DrvMCUSync();
+			if (realMCU) DrvMCUSync(); else SEK_STABLE_READ();
 			return i8751RetVal;
 		}
 		
@@ -2925,6 +2931,7 @@ static void HippodrmH6280WriteProg(UINT32 Address, UINT8 Data)
 
 static UINT8 __fastcall RobocopShared68KReadByte(UINT32 a)
 {
+	SEK_STABLE_READ();	// solo la cambia el otro procesador, entre trozos
 	INT32 Offset = (a - 0x180000) >> 1;
 	return DrvSharedRam[Offset];
 }
@@ -2940,6 +2947,7 @@ static void __fastcall RobocopShared68KWriteByte(UINT32 a, UINT8 d)
 
 static UINT16 __fastcall RobocopShared68KReadWord(UINT32 a)
 {
+	SEK_STABLE_READ();	// solo la cambia el otro procesador, entre trozos
 	INT32 Offset = (a - 0x180000) >> 1;
 	return DrvSharedRam[Offset];
 }
@@ -3009,6 +3017,7 @@ static UINT8 __fastcall Slyspy68KReadByte(UINT32 a)
 		}
 		
 		case 0x31400d: {
+			SEK_STABLE_READ();
 			return (0xf7 - DrvInput[2]) | ((DrvVBlank) ? 0x08 : 0x00);
 		}
 		
@@ -3512,6 +3521,7 @@ static UINT8 __fastcall Midres68KReadByte(UINT32 a)
 #endif
 	switch (a) {
 		case 0x180009: {
+			SEK_STABLE_READ();
 			return (0xf7 - DrvInput[2]) | ((DrvVBlank) ? 0x08 : 0x00);
 		}
 		
@@ -3842,6 +3852,8 @@ static void Dec1YM3812IRQHandler(INT32, INT32 nStatus)
 	}
 }
 
+static void Dec0GsInit(INT32, INT32, INT32, INT32);
+
 static INT32 Dec0MachineInit()
 {
 	INT32 nLen;
@@ -3886,6 +3898,7 @@ static INT32 Dec0MachineInit()
 	M6502Close();
 	
 	GenericTilesInit();
+	Dec0GsInit(0x1000, 0x1000, 0x1000, 0x2000);
 	
 	BurnYM3812Init(1, 3000000, &Dec0YM3812IRQHandler, 1);
 	BurnTimerAttachYM3812(&M6502Config, 1500000);
@@ -4376,6 +4389,7 @@ static INT32 SlyspyDrvInit()
 	h6280Close();
 	
 	GenericTilesInit();
+	Dec0GsInit(0x1000, 0x1000, 0x1000, 0x2000);
 	
 	BurnYM3812Init(1, 3000000, &Dec1YM3812IRQHandler, 1);
 	BurnTimerAttachYM3812(&H6280Config, 3000000);
@@ -4592,6 +4606,7 @@ static INT32 MidresInit()
 	h6280Close();
 	
 	GenericTilesInit();
+	Dec0GsInit(0x1000, 0x1000, 0x1000, 0x2000);
 	
 	BurnYM3812Init(1, 3000000, &Dec1YM3812IRQHandler, 1);
 	BurnTimerAttachYM3812(&H6280Config, 2000000);
@@ -4622,8 +4637,10 @@ static INT32 MidresInit()
 	return 0;
 }
 
+static void Dec0GsExit();
 static INT32 DrvExit()
 {
+	Dec0GsExit();
 	SekExit();
 	
 	BurnYM2203Exit();
@@ -4885,6 +4902,8 @@ static void Dec0Render16x16Tile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber
 #define TILEMAP_LAYER0		1
 #define TILEMAP_LAYER1		0
 
+#include "dec0_gs.inc"
+
 static void DrvRenderCustomTilemap(UINT16 *pSrc, UINT16 *pControl0, UINT16 *pControl1, UINT16 *RowScrollRam, UINT16 *ColScrollRam, INT32 TilemapWidth, INT32 TilemapHeight, INT32 Opaque, INT32 DrawLayer)
 {
 	INT32 x, y, xSrc, ySrc, ColOffset = 0, pPixel;
@@ -4932,6 +4951,8 @@ static void DrvRenderCustomTilemap(UINT16 *pSrc, UINT16 *pControl0, UINT16 *pCon
 
 static void DrvRenderTile1Layer(INT32 Opaque, INT32 DrawLayer)
 {
+	if (nPS2GsReady) { Dec0GsLayer(1, Opaque, DrawLayer); return; }
+
 	INT32 mx, my, Code, Attr, Colour, x, y, TileIndex, Layer;
 	UINT16 *Control0 = (UINT16*)DrvVideo1Ctrl0Ram;
 	UINT16 *VideoRam = (UINT16*)DrvVideo1Ram;
@@ -5006,6 +5027,8 @@ static void DrvRenderTile1Layer(INT32 Opaque, INT32 DrawLayer)
 
 static void DrvRenderTile2Layer(INT32 Opaque, INT32 DrawLayer)
 {
+	if (nPS2GsReady) { Dec0GsLayer(2, Opaque, DrawLayer); return; }
+
 	INT32 mx, my, Code, Attr, Colour, x, y, TileIndex, Layer;
 	UINT16 *Control0 = (UINT16*)DrvVideo2Ctrl0Ram;
 	UINT16 *VideoRam = (UINT16*)DrvVideo2Ram;
@@ -5080,6 +5103,8 @@ static void DrvRenderTile2Layer(INT32 Opaque, INT32 DrawLayer)
 
 static void DrvRenderCharLayer()
 {
+	if (nPS2GsReady) { Dec0GsLayer(0, 0, TILEMAP_BOTH_LAYERS); return; }
+
 	INT32 mx, my, Code, Attr, Colour, x, y, TileIndex;
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	UINT16 *CharRam = (UINT16*)DrvCharRam;
@@ -5202,6 +5227,9 @@ static void DrvRenderSprites(INT32 PriorityMask, INT32 PriorityVal)
 						}
 					}
 
+					if (draw && nPS2GsReady)
+						PS2GsAdd(3, code - y * incy, (DrvSpritePalOffset >> 4) + (color & 0xf), sx + (mult * x), sy + (mult * y) - 8, 16, 16, (flipx ? PS2GS_FLIPX : 0) | (flipy ? PS2GS_FLIPY : 0));
+					else
 					if (draw)
 					{
 						if (flipx) {
@@ -5233,8 +5261,7 @@ static INT32 BaddudesDraw()
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	DrvFlipScreen = Control0[0] & 0x80;
 	
-	BurnTransferClear();
-	DrvCalcPalette();
+	if (!Dec0GsBegin(0)) { BurnTransferClear(); DrvCalcPalette(); }
 	
 	if ((DrvPriority & 0x01) == 0x00) {
 		DrvRenderTile1Layer(1, TILEMAP_BOTH_LAYERS);
@@ -5251,7 +5278,7 @@ static INT32 BaddudesDraw()
 	}	
 	
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5261,8 +5288,7 @@ static INT32 BirdtryDraw()
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	DrvFlipScreen = Control0[0] & 0x80;
 	
-	BurnTransferClear();
-	DrvCalcPalette();
+	if (!Dec0GsBegin(0)) { BurnTransferClear(); DrvCalcPalette(); }
 
 	DrvRenderTile2Layer(1, TILEMAP_BOTH_LAYERS);
 	DrvRenderSprites(0x00, 0x00);
@@ -5270,7 +5296,7 @@ static INT32 BirdtryDraw()
 	DrvRenderSprites(0x00, 0x00);
 		
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5280,8 +5306,7 @@ static INT32 HbarrelDraw()
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	DrvFlipScreen = Control0[0] & 0x80;
 	
-	BurnTransferClear();
-	DrvCalcPalette();
+	if (!Dec0GsBegin(0)) { BurnTransferClear(); DrvCalcPalette(); }
 	
 	DrvRenderTile2Layer(1, TILEMAP_BOTH_LAYERS);
 	DrvRenderSprites(0x08, 0x08);
@@ -5289,7 +5314,7 @@ static INT32 HbarrelDraw()
 	DrvRenderSprites(0x08, 0x00);
 		
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5299,8 +5324,7 @@ static INT32 HippodrmDraw()
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	DrvFlipScreen = Control0[0] & 0x80;
 	
-	BurnTransferClear();
-	DrvCalcPalette();
+	if (!Dec0GsBegin(0)) { BurnTransferClear(); DrvCalcPalette(); }
 	
 	if (DrvPriority & 0x01) {
 		DrvRenderTile1Layer(1, TILEMAP_BOTH_LAYERS);
@@ -5312,7 +5336,7 @@ static INT32 HippodrmDraw()
 	
 	DrvRenderSprites(0x00, 0x00);
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5329,8 +5353,7 @@ static INT32 MidresDraw()
 		Trans = 0x08;
 	}
 	
-	BurnTransferClear();
-	Dec1CalcPalette();
+	if (!Dec0GsBegin(1)) { BurnTransferClear(); Dec1CalcPalette(); }
 	
 	if (DrvPriority & 0x01) {
 		DrvRenderTile1Layer(1, TILEMAP_BOTH_LAYERS);
@@ -5349,7 +5372,7 @@ static INT32 MidresDraw()
 	}
 	
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5366,8 +5389,7 @@ static INT32 RobocopDraw()
 		Trans = 0x00;
 	}
 	
-	BurnTransferClear();
-	DrvCalcPalette();
+	if (!Dec0GsBegin(0)) { BurnTransferClear(); DrvCalcPalette(); }
 	
 	if (DrvPriority & 0x01) {
 		DrvRenderTile1Layer(1, TILEMAP_LAYER1);
@@ -5386,7 +5408,7 @@ static INT32 RobocopDraw()
 	}
 	
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5396,15 +5418,14 @@ static INT32 SlyspyDraw()
 	UINT16 *Control0 = (UINT16*)DrvCharCtrl0Ram;
 	DrvFlipScreen = Control0[0] & 0x80;
 	
-	BurnTransferClear();
-	Dec1CalcPalette();
+	if (!Dec0GsBegin(1)) { BurnTransferClear(); Dec1CalcPalette(); }
 	
 	DrvRenderTile2Layer(1, TILEMAP_BOTH_LAYERS);
 	DrvRenderTile1Layer(0, TILEMAP_BOTH_LAYERS);
 	DrvRenderSprites(0x00, 0x00);
 	if (DrvPriority & 0x80) DrvRenderTile1Layer(0, TILEMAP_LAYER0);
 	DrvRenderCharLayer();
-	BurnTransferCopy(DrvPalette);
+	if (!nPS2GsReady) BurnTransferCopy(DrvPalette);
 
 	return 0;
 }
@@ -5441,7 +5462,9 @@ static INT32 DrvFrame()
 	SekOpen(0);
 	M6502Open(0);
 
+	const INT32 nStep = realMCU ? 4 : (nInterleave + nPS2InterleaveMax - 1) / nPS2InterleaveMax;	// PS2: varias lineas de golpe
 	for (INT32 i = 0; i < nInterleave; i++) {
+		if (i != 8*4 && i != 248*4 && i != nInterleave - 1 && (i + 1) % nStep) continue;
 		if (i == 8*4) DrvVBlank = 0;
 		if (i == 248*4) {
 			DrvVBlank = 1;
@@ -5503,7 +5526,9 @@ static INT32 RobocopFrame()
 	M6502Open(0);
 	h6280Open(0);
 
+	const INT32 nStep = (nInterleave + nPS2InterleaveMax - 1) / nPS2InterleaveMax;	// PS2: varias lineas de golpe
 	for (INT32 i = 0; i < nInterleave; i++) {
+		if (i != 8 && i != 248 && i != nInterleave - 1 && (i + 1) % nStep) continue;
 		INT32 nCurrentCPU, nNext, nCyclesSegment;
 
 		nCurrentCPU = 0;
@@ -5570,7 +5595,9 @@ static INT32 Dec1Frame()
 	SekOpen(0);
 	h6280Open(0);
 
+	const INT32 nStep = (nInterleave + nPS2InterleaveMax - 1) / nPS2InterleaveMax;	// PS2: varias lineas de golpe
 	for (INT32 i = 0; i < nInterleave; i++) {
+		if (i != 8 && i != 248 && i != nInterleave - 1 && (i + 1) % nStep) continue;
 		INT32 nCurrentCPU;
 
 		nCurrentCPU = 0;

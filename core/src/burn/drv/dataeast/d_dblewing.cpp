@@ -5,6 +5,7 @@
 #include "m68000_intf.h"
 #include "z80_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "burn_ym2151.h"
 #include "msm6295.h"
 #include "deco146.h"
@@ -223,7 +224,7 @@ static UINT16 input_read()
 
 static UINT16 system_read()
 {
-	return (DrvInputs[1] & 0x7) | deco16_vblank;
+	return SEK_STABLE_READ(), ((DrvInputs[1] & 0x7) | deco16_vblank);
 }
 
 static UINT16 dips_read()
@@ -395,6 +396,7 @@ static INT32 DrvInit()
 	MSM6295SetRoute(0, 0.50, BURN_SND_ROUTE_BOTH);
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, 0x400000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -529,6 +531,7 @@ static void DrvPaletteUpdate()
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		DrvPaletteUpdate();
 		DrvRecalc = 0;

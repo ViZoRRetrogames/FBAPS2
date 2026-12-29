@@ -58,7 +58,10 @@ static INT32 LoadRom(UINT8* Dest, INT32* pnWrote, INT32 i) {
 	for (int k = 0; k < nfiles && !f; k++) if (rn && !strcasecmp(files[k].name, rn)) f = &files[k];
 	if (!f) {
 		if (getenv("FAKE")) { /* ROM falsa: se rellena con un patron para probar el codigo del nucleo sin la ROM real */
-			if (getenv("SYNTH")) { /* graficos al azar con muchos pixeles transparentes; algunas zonas vacias */
+			if (getenv("ROADSYN") && (ri.nType & 0xff) == 10) {	/* tramos largos, como una carretera */
+				unsigned r = i * 7919 + 1, n = 0; UINT8 v = 0; for (unsigned k = 0; k < ri.nLen; k++) { if (n == 0) { r = r * 1103515245 + 12345; n = 1 + ((r >> 16) & 15); v = ((r >> 24) & 3) == 0 ? (r >> 20) & 0xff : ((r >> 25) & 1) ? 0xff : 0; } Dest[k] = v; n--; } }
+			else if (getenv("ROADSYN")) { unsigned r = i * 7919 + 1; for (unsigned k = 0; k < ri.nLen; k++) { r = r * 1103515245 + 12345; Dest[k] = (r >> 16) & 0xff; } }
+			else if (getenv("SYNTH")) { /* graficos al azar con muchos pixeles transparentes; algunas zonas vacias */
 				unsigned r = i * 7919 + 1; for (unsigned k = 0; k < ri.nLen; k++) { r = r * 1103515245 + 12345; unsigned z = (k >> 7) * 2654435761u; Dest[k] = ((z >> 28) < 3) ? 0 : ((r >> 16) & (r >> 22)) & 0xff; } }
 			else for (unsigned k = 0; k < ri.nLen; k++) Dest[k] = (k * 37 + i) & 0xff;
 			if (pnWrote) *pnWrote = ri.nLen; return 0; }
@@ -72,6 +75,9 @@ extern UINT32 *pBurnPS2Direct32; extern INT32 nBurnPS2DirectW, nBurnPS2DirectH;
 static unsigned syn_r; static unsigned srnd() { syn_r = syn_r * 1103515245 + 12345; return syn_r >> 8; }
 static INT32 __cdecl syn_acb(struct BurnArea *ba) {	/* llena de datos al azar toda la RAM de la placa */
 	if (ba->nLen >= 0x100 && ba->Data) for (unsigned i = 0; i < ba->nLen; i++) ((UINT8*)ba->Data)[i] = srnd();
+	if (getenv("SYNSTR") && ba->nLen > 0x2000 && ba->Data) { unsigned o, c, st, m; sscanf(getenv("SYNSTR"), "%x:%x:%x:%x", &o, &c, &st, &m); for (unsigned i = 0; i < c && o + i * st < ba->nLen; i++) ((UINT8*)ba->Data)[o + i * st] &= m; }
+	if (getenv("SYNSTR2") && ba->nLen > 0x2000 && ba->Data) { unsigned o, c, st, m; sscanf(getenv("SYNSTR2"), "%x:%x:%x:%x", &o, &c, &st, &m); for (unsigned i = 0; i < c && o + i * st < ba->nLen; i++) ((UINT8*)ba->Data)[o + i * st] &= m; }
+	if (getenv("SYNAND") && ba->nLen > 0x2000 && ba->Data) { const char *e = getenv("SYNAND"); unsigned o, m; while (sscanf(e, "%x:%x", &o, &m) == 2) { if (o < ba->nLen) ((UINT8*)ba->Data)[o] &= m; e = strchr(e, ','); if (!e) break; e++; } }
 	if (ba->nLen == 0x400 && ba->Data) for (unsigned i = 0; i < 0x400; i++) { UINT8 *q = (UINT8*)ba->Data + i;
 		if (getenv("NOSH") && (i & 7) == 3) *q &= 0x7f;
 		if (getenv("NOZ") && ((i & 7) == 4 || (i & 7) == 6)) *q &= 3; }
@@ -172,6 +178,7 @@ int main(int argc, char** argv) {
 #endif
 	g_trace_malloc = getenv("TRACEMALLOC") != 0;
 	int r = BurnDrvInit();
+	if (!r && !getenv("NOREC")) BurnRecalcPal();
 	g_trace_malloc = 0;
 	{ struct mallinfo mi1 = mallinfo(); printf("memoria del sistema usada por el init: %d KB, zona del nucleo pico %u KB\n", (mi1.uordblks - mi0.uordblks) >> 10, nBurnPS2ArenaPeak >> 10); }
 	printf("Init = %d (%.2f s), %dx%d\n", r, now() - t, bw, bh);
@@ -181,7 +188,7 @@ int main(int argc, char** argv) {
 		if (!nPS2GsSupported) { printf("SYNTH: sin GS\n"); return 0; }
 		for (int k = 0; k < n; k++) {
 			syn_r = 1234 + k * 99991; nBurnLayer = getenv("LAY") ? atoi(getenv("LAY")) : 0xff; nSpriteEnable = getenv("SPR") ? atoi(getenv("SPR")) : 0xff;
-			BurnAcb = syn_acb; INT32 mn = 0; BurnAreaScan(ACB_MEMORY_RAM | ACB_WRITE, &mn);
+			BurnAcb = syn_acb; INT32 mn = 0; BurnAreaScan(ACB_MEMORY_RAM | ACB_WRITE, &mn); BurnRecalcPal();
 			for (int q = 0; q < 16; q++) K053251Write(q, srnd() & 0x3f);
 			if (KonamiIC_K052109InUse) { static const unsigned rg[] = {0x1c80,0x1d80,0x1e80,0x1f00}; for (int q = 0; q < 4; q++) K052109Write(rg[q], (q == 0) ? ((k % 3) ? 0 : srnd()) : srnd()); }
 			{ extern INT32 System16VideoEnable, System16ScreenFlip, System18VdpEnable, System16SpriteBanks[16], System16TileBanks[8], System16RowScroll, System16ColScroll;	/* placas Sega */
@@ -190,8 +197,40 @@ int main(int argc, char** argv) {
 			  System16RecalcBgTileMap = System16RecalcBgAltTileMap = System16RecalcFgTileMap = System16RecalcFgAltTileMap = 1;
 			  for (int q = 0; q < 16; q++) System16SpriteBanks[q] = srnd() & 7; for (int q = 0; q < 8; q++) System16TileBanks[q] = srnd() & 3; }
 			{ extern UINT8 *System16SpriteRam; extern UINT32 System16SpriteRamSize; if (System16SpriteRam && getenv("S16REAL")) for (unsigned q = 0; q < System16SpriteRamSize / 2; q += 8) { INT16 *w = (INT16*)System16SpriteRam + q; if (atoi(getenv("S16REAL")) == 1) w[2] = (INT8)w[2] >> 2; w[5] = 0; w[3] = (w[3] & 0xbfff) | 0x2000; } }
+			if (getenv("ROADSYN")) {	/* sprites con zoom de Out Run y X-Board */
+				extern UINT8 *System16SpriteRamBuff; extern UINT32 System16SpriteRamSize; extern INT32 System16RoadControl;
+				static const int zz[8] = {0x200, 0x200, 0x100, 0x180, 0x2c0, 0x333, 0x400, 0x600};
+				int exact = atoi(getenv("ROADSYN")) == 1, X = atoi(getenv("ROADSYN")) == 3; System16RoadControl = k & 7;
+				UINT16 *w = (UINT16*)System16SpriteRamBuff; memset(w, 0xff, System16SpriteRamSize);
+				for (int q = 0; q < 40; q++, w += 8) {
+					int pitch = 1 + (srnd() & 15), hgt = 8 + (srnd() & 63), sh = getenv("NOSHAD") ? 0 : (srnd() & 1);
+					w[0] = (0x100 + srnd() % 200) | ((srnd() & 3) << 9); w[1] = srnd(); w[2] = (pitch << 9) | (0xa0 + srnd() % 300);
+					w[3] = ((srnd() & 3) << 12) | (sh << 14) | (exact ? 0x200 : zz[srnd() & 7]); w[4] = (srnd() & 0xe000) | (exact ? 0x200 : zz[srnd() & 7]);
+					if (X) { w[5] = hgt; w[6] = srnd() & 0xff; } else w[5] = (hgt << 8) | (srnd() & 0x7f);
+				}
+			}
+			if (getenv("D16SYN")) {	/* chip deco16: capas encendidas y registros al azar */
+				extern UINT16 *deco16_pf_control[2]; extern UINT8 *deco16_pf_ram[4], *deco16_pf_rowscroll[4]; extern UINT16 deco16_priority;
+				for (int c = 0; c < 2; c++) { for (int q = 0; q < 8; q++) deco16_pf_control[c][q] = srnd(); deco16_pf_control[c][5] |= 0x8080; }
+				for (int c = 0; c < 4; c++) { if (deco16_pf_ram[c]) for (int q = 0; q < 0x2000; q++) deco16_pf_ram[c][q] = srnd(); if (deco16_pf_rowscroll[c]) for (int q = 0; q < 0x2000; q++) deco16_pf_rowscroll[c][q] = srnd(); }
+				if (atoi(getenv("D16SYN")) == 2) for (int c = 0; c < 2; c++) deco16_pf_control[c][6] &= 0x9f9f;
+				deco16_priority = srnd() & 3;
+			}
+			if (getenv("CPSSYN")) {	/* CPS1: registros con sentido, el resto al azar */
+				extern UINT8 *CpsReg, *CpsSaveReg[], *CpsRam90; extern INT32 nCpsLcReg, CpsLayEn[6], MaskAddr[4], nCpsPalCtrlReg; extern INT32 CpsObjGet(); extern UINT8 CpsRecalcPal;
+				UINT16 *R = (UINT16*)CpsReg; for (int q = 0; q < 0x80; q++) R[q] = srnd();
+				R[0] = 0x9000; R[1] = 0x9040; R[2] = 0x9080; R[3] = 0x90c0; R[4] = 0x9100; R[5] = 0x9140; R[0x22/2] = (srnd() & 0xfffe) | (k & 1);
+				for (int q = 0; q < 4; q++) *(UINT16*)(CpsReg + MaskAddr[q]) = (q == (k & 3)) ? 0 : srnd();
+				if (nCpsPalCtrlReg) R[nCpsPalCtrlReg / 2] = 0x3f;
+				static const int ord[6][4] = {{0,1,2,3},{1,0,2,3},{1,2,0,3},{3,2,1,0},{2,0,1,3},{3,0,1,2}}; const int *o = ord[k % 6];
+				UINT16 lc = (o[0] << 12) | (o[1] << 10) | (o[2] << 8) | (o[3] << 6); for (int q = 1; q < 4; q++) lc |= CpsLayEn[q]; *(UINT16*)(CpsReg + nCpsLcReg) = lc;
+				for (int q = 0; q < 0x400; q += 4) { UINT16 *ob = (UINT16*)(CpsRam90) + q; ob[3] = srnd() & 0x33ff; }
+				if (k & 1) for (int q = 0; q < 0x400; q++) ((UINT16*)(CpsRam90 + 0x10000))[q] = (q / (1 + (k & 15))) & 0x3ff;
+				for (int q = 0; q < 0x6000; q++) ((UINT16*)(CpsRam90 + 0x4000))[q] = (q & 1) ? srnd() & 0x1ff : srnd() & 0x3fff;
+				memcpy(CpsSaveReg[0], CpsReg, 0x100); CpsRecalcPal = 1; CpsObjGet(); CpsObjGet();
+			}
 			nPS2GsReady = 0; pBurnPS2Direct32 = NULL; BurnDrvRedraw();
-			if (!nPS2GsReady) { printf("SYNTH: el driver no ha hecho lista\n"); return 0; }
+			if (!nPS2GsReady) { printf("  k%d: sin lista\n", k); continue; }
 			PS2GsRefRender(a, W); memcpy(b, a, W*H*4);
 #ifdef GSR_NATIVE
 			gsr_render(); { GSTEXTURE t; gsr_target(&t); gssim_read_rt(t.Vram / 256, W, H, b); }
@@ -202,7 +241,7 @@ int main(int argc, char** argv) {
 				#define DG(x) (abs((int)((x>>19)&31)-r) > 2 || abs((int)((x>>11)&31)-g) > 2 || abs((int)((x>>3)&31)-bl) > 2)
 				d1 += DG(a[i]); d2 += DG(b[i]); }
 			double p = 100.0 * d2 / (W*H); sum += p; if (p > 1) bad++;
-			if (k < 3 || getenv("SYNV")) printf("  k%d: %d cuadrados, %.0f%% con color, distinto ref %.2f%% gs %.2f%%\n", k, qn, 100.0*nz/(W*H), 100.0*d1/(W*H), p);
+			if (k < 3 || getenv("SYNV")) printf("  k%d: (desb %d) %d cuadrados, %.0f%% con color, distinto ref %.2f%% gs %.2f%%\n", k, nPS2GsOverflow, qn, 100.0*nz/(W*H), 100.0*d1/(W*H), p);
 			if (p >= worst) { worst = p; FILE *o = fopen("/tmp/syn.ppm", "wb"); fprintf(o, "P6 %d %d 255\n", W*2, H);
 				for (int y = 0; y < H; y++) for (int q = 0; q < 2; q++) for (int x = 0; x < W; x++) { unsigned v = b[y*W+x], c = fb[y*W+x]; unsigned char z[3]; if (!q) { z[0]=(c&31)<<3; z[1]=((c>>5)&31)<<3; z[2]=((c>>10)&31)<<3; } else { z[0]=v>>16; z[1]=v>>8; z[2]=v; } fwrite(z,1,3,o); } fclose(o); }
 		}
@@ -253,6 +292,7 @@ int main(int argc, char** argv) {
 		if (getenv("CMPGS") && nPS2GsReady && f % atoi(getenv("CMPGS")) == 0) {	/* compara cada N frames: normal / referencia / GS simulado */
 			int W = nPS2GsWidth, H = nPS2GsHeight; static UINT32 *a, *b; static double worst = 0; static int nb, nt;
 			if (!a) { a = (UINT32*)malloc(W*H*4); b = (UINT32*)malloc(W*H*4); }
+			if (getenv("CMPRE")) { nPS2GsReady = 0; BurnDrvRedraw(); if (getenv("GSSIM")) gsr_render(); }	/* las dos imagenes en el mismo instante */
 			PS2GsRefRender(a, W); memcpy(b, a, W*H*4);
 #ifdef GSR_NATIVE
 			if (getenv("GSSIM")) { GSTEXTURE t; gsr_target(&t); gssim_read_rt(t.Vram / 256, W, H, b); }

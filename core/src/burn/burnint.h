@@ -253,6 +253,9 @@ extern INT32 nPS2SndBatch;
 // (533 por imagen) pasan a 256 como mucho: se sincronizan cada ~65 us en vez de
 // cada ~31 us y se ahorra la mitad del coste de arrancar y parar las CPU
 extern INT32 nPS2InterleaveMax;
+// PS2: la lectura de hardware que se esta atendiendo no cambia dentro de un trozo de ejecucion
+extern "C" int ps2_hwread_stable;
+#define SEK_STABLE_READ() (ps2_hwread_stable = 1)
 #define PS2_INTERLEAVE_CAP(n) ((n) > nPS2InterleaveMax ? nPS2InterleaveMax : (n))
 #define PS2_SND_SLICE(i, n) (((n) < 128 && !((n) == 64 && nPS2SndBatch > 1 && ((i) & 1) == 0)) || nPS2SndBatch <= 1 || (((i) % nPS2SndBatch) == nPS2SndBatch - 1) || ((i) == (n) - 1))
 

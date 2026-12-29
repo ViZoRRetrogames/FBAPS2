@@ -1,84 +1,135 @@
 # Juegos que no caben en la memoria de la PS2 / Games that don't fit in PS2 memory
 
-**Español.** La PS2 tiene 32 MB de RAM y a cada ELF le quedan entre 16 y 24 MB para el juego. Estos juegos piden más memoria de la que hay (medido con el núcleo de esta versión) y **no arrancan**: al lanzarlos aparece un aviso y se vuelve a la lista. La sección final lista los juegos que no se pudieron medir; algunos de ellos tampoco caben (por ejemplo Gaiapolis, que pide 68 MB).
+**Español.** La PS2 tiene 32 MB de RAM y a cada ELF le quedan entre 16 y 24 MB para el juego. Estos juegos piden más memoria de la que hay (medido con el núcleo de esta versión) y **no arrancan**: al lanzarlos aparece un aviso y se vuelve a la lista. Konami, CPS1, Sega y Data East se han vuelto a medir para la v0.46; el resto de sistemas conserva las medidas de la v0.41. La sección final lista los juegos que no se pudieron medir.
 
-**English.** The PS2 has 32 MB of RAM and each ELF leaves 16–24 MB for the game. These games need more memory than that (measured with this version's core) and **will not start**: a warning is shown and you return to the list. The last section lists games that could not be measured; some of them don't fit either (e.g. Gaiapolis needs 68 MB).
+**English.** The PS2 has 32 MB of RAM and each ELF leaves 16–24 MB for the game. These games need more memory than that (measured with this version's core) and **will not start**: a warning is shown and you return to the list. Konami, CPS1, Sega and Data East were measured again for v0.46; the other systems keep their v0.41 figures. The last section lists games that could not be measured.
 
 | Sistema / System | Libre / Free | Juegos / Games | No caben / Don't fit | Sin medir / Not measured |
 |---|---|---|---|---|
 | FBA.ELF (clásicos / classics) | 16.7 MB | 1689 | 0 | 45 |
-| FBA_KONAMI.ELF | 22.6 MB | 361 | 4 | 63 |
-| FBA_CPS1.ELF | 22.8 MB | 303 | 0 | 0 |
-| FBA_SEGA.ELF | 22.2 MB | 451 | 44 | 0 |
+| FBA_KONAMI.ELF | 22.3 MB | 362 | 53 | 4 |
+| FBA_CPS1.ELF | 22.6 MB | 303 | 0 | 0 |
+| FBA_SEGA.ELF | 22.1 MB | 451 | 44 | 5 |
 | FBA_TAITO.ELF | 21.6 MB | 520 | 118 | 0 |
-| FBA_DATAEAST.ELF | 22.8 MB | 286 | 88 | 0 |
+| FBA_DATAEAST.ELF | 22.4 MB | 286 | 42 | 0 |
 | FBA_IREM.ELF | 23.6 MB | 143 | 3 | 0 |
 | FBA_TOAPLAN.ELF | 23.7 MB | 125 | 12 | 0 |
 | FBA_CAVE.ELF | 23.9 MB | 59 | 48 | 0 |
 | FBA_PSIKYO.ELF | 23.8 MB | 38 | 7 | 28 |
 | FBA_VARIOS.ELF | 19.4 MB | 828 | 337 | 72 |
 | FBA_ATARI.ELF | 24.0 MB | 73 | 0 | 61 |
-| **Total** | | **4876** | **661** | **269** |
+| **Total** | | **4877** | **664** | **215** |
 
 ## Lista / List
 
-### FBA_KONAMI.ELF — 4
+### FBA_KONAMI.ELF — 53
 
 | Zip | Juego / Game | MB |
 |---|---|---|
-| `dbza` | Dragonball Z (rev A) | 64.8 |
-| `dbz` | Dragonball Z (rev B) | 64.8 |
-| `dbz2` | Dragonball Z 2 - Super Battle | 64.8 |
+| `buckyaa` | Bucky O'Hare (ver AA) | 37.8 |
+| `buckyaab` | Bucky O'Hare (ver AAB) | 37.8 |
+| `buckyea` | Bucky O'Hare (ver EA) | 37.8 |
+| `bucky` | Bucky O'Hare (ver EAB) | 37.8 |
+| `buckyjaa` | Bucky O'Hare (ver JAA) | 37.8 |
+| `buckyuab` | Bucky O'Hare (ver UAB) | 37.8 |
+| `dbza` | Dragonball Z (rev A) | 65.3 |
+| `dbz` | Dragonball Z (rev B) | 65.3 |
+| `dbz2` | Dragonball Z 2 - Super Battle | 65.3 |
 | `fastlane` | Fast Lane | 29.6 |
+| `gaiapols` | Gaiapolis (ver EAF) | 70.7 |
+| `gaiapolsj` | Gaiapolis (ver JAF) | 70.7 |
+| `gaiapolsu` | Gaiapolis (ver UAF) | 70.7 |
+| `dadandrn` | Kyukyoku Sentai Dadandarn (ver JAA) | 105.6 |
+| `lethaleneaa` | Lethal Enforcers (ver EAA, 09/09/92 09:44) | 23.6 |
+| `lethaleneab` | Lethal Enforcers (ver EAB, 10/14/92 19:53) | 23.6 |
+| `lethaleneae` | Lethal Enforcers (ver EAE, 11/19/92 16:24) | 23.6 |
+| `lethalenua` | Lethal Enforcers (ver UAA, 08/17/92 21:38) | 23.6 |
+| `lethalenub` | Lethal Enforcers (ver UAB, 09/01/92 11:12) | 23.6 |
+| `lethalen` | Lethal Enforcers (ver UAE, 11/19/92 15:04) | 23.6 |
+| `lethalenux` | Lethal Enforcers (ver unknown, US, 08/06/92 15:11, hacked/proto?) | 23.6 |
+| `mtlchampa` | Martial Champion (ver AAA) | 105.7 |
+| `mtlchamp1` | Martial Champion (ver EAA) | 105.7 |
+| `mtlchamp` | Martial Champion (ver EAB) | 105.7 |
+| `mtlchampj` | Martial Champion (ver JAA) | 105.7 |
+| `mtlchampu1` | Martial Champion (ver UAD) | 105.7 |
+| `mtlchampu` | Martial Champion (ver UAE) | 105.7 |
+| `metamrpha` | Metamorphic Force (ver AAA) | 70.6 |
+| `metamrphe` | Metamorphic Force (ver EAA - alternate) | 70.6 |
+| `metamrph` | Metamorphic Force (ver EAA) | 70.6 |
+| `metamrphj` | Metamorphic Force (ver JAA) | 70.6 |
+| `metamrphu` | Metamorphic Force (ver UAA) | 70.6 |
+| `mmaulers` | Monster Maulers (ver EAA) | 105.6 |
+| `mystwarraa` | Mystic Warriors (ver AAA) | 85.6 |
+| `mystwarra` | Mystic Warriors (ver AAB) | 85.6 |
+| `mystwarr` | Mystic Warriors (ver EAA) | 85.6 |
+| `mystwarrj` | Mystic Warriors (ver JAA) | 85.6 |
+| `mystwarru` | Mystic Warriors (ver UAA) | 85.6 |
+| `orius` | Orius (ver UAA) | 26.2 |
+| `viostormab` | Violent Storm (ver AAB) | 71.7 |
+| `viostorma` | Violent Storm (ver AAC) | 71.7 |
+| `viostormeb` | Violent Storm (ver EAB) | 71.7 |
+| `viostorm` | Violent Storm (ver EAC) | 71.7 |
+| `viostormj` | Violent Storm (ver JAC) | 71.7 |
+| `viostormub` | Violent Storm (ver UAB) | 71.7 |
+| `viostormu` | Violent Storm (ver UAC) | 71.7 |
+| `moomesaaab` | Wild West C.O.W.-Boys of Moo Mesa (ver AAB) | 37.8 |
+| `moomesa` | Wild West C.O.W.-Boys of Moo Mesa (ver EAB) | 37.8 |
+| `moomesauab` | Wild West C.O.W.-Boys of Moo Mesa (ver UAB) | 37.8 |
+| `moomesauac` | Wild West C.O.W.-Boys of Moo Mesa (ver UAC) | 37.8 |
+| `xexexa` | Xexex (ver AAA) | 26.2 |
+| `xexex` | Xexex (ver EAA) | 26.2 |
+| `xexexj` | Xexex (ver JAA) | 26.2 |
 
 ### FBA_SEGA.ELF — 44
 
 | Zip | Juego / Game | MB |
 |---|---|---|
-| `astormj` | Alien Storm (set 1, Japan Rev B, 2 Players, FD1094 317-0146) | 23.1 |
-| `astormu` | Alien Storm (set 2, US, 3 Players, FD1094 317-0147) | 23.1 |
-| `astorm3` | Alien Storm (set 3, World, 3 Players, FD1094 317-0148) | 23.1 |
-| `astorm` | Alien Storm (set 4, World, 2 Players, FD1094 317-0154) | 23.1 |
+| `astormj` | Alien Storm (set 1, Japan Rev B, 2 Players, FD1094 317-0146) | 23.2 |
+| `astormu` | Alien Storm (set 2, US, 3 Players, FD1094 317-0147) | 23.2 |
+| `astorm3` | Alien Storm (set 3, World, 3 Players, FD1094 317-0148) | 23.2 |
+| `astorm` | Alien Storm (set 4, World, 2 Players, FD1094 317-0154) | 23.2 |
 | `cltchitrjd` | Clutch Hitter (set 1, Japan, FD1094 317-0175 decrypted) | 30.6 |
-| `cltchitrj` | Clutch Hitter (set 1, Japan, FD1094 317-0175) | 38.6 |
+| `cltchitrj` | Clutch Hitter (set 1, Japan, FD1094 317-0175) | 38.7 |
 | `cltchitrd` | Clutch Hitter (set 2, US, FD1094 317-0176 decrypted) | 30.1 |
-| `cltchitr` | Clutch Hitter (set 2, US, FD1094 317-0176) | 38.1 |
+| `cltchitr` | Clutch Hitter (set 2, US, FD1094 317-0176) | 38.2 |
 | `ddcrew1d` | D. D. Crew (set 1, World, 4 Players, FD1094 317-? decrypted) | 29.1 |
-| `ddcrew1` | D. D. Crew (set 1, World, 4 Players, FD1094 317-?) | 37.1 |
+| `ddcrew1` | D. D. Crew (set 1, World, 4 Players, FD1094 317-?) | 37.2 |
 | `ddcrew2d` | D. D. Crew (set 2, World, 2 Players, FD1094 317-0184 decrypted) | 29.1 |
-| `ddcrew2` | D. D. Crew (set 2, World, 2 Players, FD1094 317-0184) | 37.1 |
+| `ddcrew2` | D. D. Crew (set 2, World, 2 Players, FD1094 317-0184) | 37.2 |
 | `ddcrewud` | D. D. Crew (set 3, US, 4 Players, FD1094 317-0186 decrypted) | 29.1 |
-| `ddcrewu` | D. D. Crew (set 3, US, 4 Players, FD1094 317-0186) | 37.1 |
+| `ddcrewu` | D. D. Crew (set 3, US, 4 Players, FD1094 317-0186) | 37.2 |
 | `ddcrewd` | D. D. Crew (set 4, World, 3 Players, FD1094 317-0190 decrypted) | 29.1 |
-| `ddcrew` | D. D. Crew (set 4, World, 3 Players, FD1094 317-0190) | 37.1 |
+| `ddcrew` | D. D. Crew (set 4, World, 3 Players, FD1094 317-0190) | 37.2 |
 | `ddcrewjd` | D. D. Crew (set 5, Japan, 4 Players, FD1094 317-0185 decrypted) | 29.1 |
-| `ddcrewj` | D. D. Crew (set 5, Japan, 4 Players, FD1094 317-0185) | 37.1 |
+| `ddcrewj` | D. D. Crew (set 5, Japan, 4 Players, FD1094 317-0185) | 37.2 |
 | `ddcrewj2d` | D. D. Crew (set 6, Japan, 2 Players, FD1094 317-0182 decrypted) | 29.1 |
-| `ddcrewj2` | D. D. Crew (set 6, Japan, 2 Players, FD1094 317-0182) | 37.1 |
+| `ddcrewj2` | D. D. Crew (set 6, Japan, 2 Players, FD1094 317-0182) | 37.2 |
 | `desertbrjd` | Desert Breaker (Japan, FD1094 317-0194 decrypted) | 33.1 |
-| `desertbrj` | Desert Breaker (Japan, FD1094 317-0194) | 49.1 |
+| `desertbrj` | Desert Breaker (Japan, FD1094 317-0194) | 49.2 |
 | `desertbrd` | Desert Breaker (World, FD1094 317-0196 decrypted) | 33.1 |
-| `desertbr` | Desert Breaker (World, FD1094 317-0196) | 49.1 |
+| `desertbr` | Desert Breaker (World, FD1094 317-0196) | 49.2 |
 | `glocu` | G-LOC Air Battle (US) | 24.1 |
 | `gloc` | G-LOC Air Battle (World) | 24.1 |
 | `glocr360j` | G-LOC R360 (Japan) | 24.1 |
 | `glocr360` | G-LOC R360 (World) | 24.1 |
-| `lghostj` | Laser Ghost (Japan, 317-0164) | 37.1 |
+| `lghostj` | Laser Ghost (Japan, 317-0164) | 37.2 |
 | `lghostud` | Laser Ghost (US, 317-0165 decrypted) | 29.1 |
-| `lghostu` | Laser Ghost (US, 317-0165) | 37.1 |
+| `lghostu` | Laser Ghost (US, 317-0165) | 37.2 |
 | `lghostd` | Laser Ghost (World, 317-0166 decrypted) | 29.1 |
-| `lghost` | Laser Ghost (World, 317-0166) | 37.1 |
-| `mwalkj` | Michael Jackson's Moonwalker (Japan) (FD1094/8751 317-0157) | 23.1 |
-| `mwalk` | Michael Jackson's Moonwalker (set 3, World, FD1094/8751 317-0159) | 23.1 |
-| `mwalku` | Michael Jackson's Moonwalker (US) (FD1094/8751 317-0158) | 23.1 |
-| `mvpj` | MVP (set 1, Japan, FD1094 317-0142) | 22.5 |
-| `mvp` | MVP (set 2, US, FD1094 317-0143) | 22.7 |
-| `shinfz` | Shinobi / FZ-2006 (Korean System 16 bootleg) (ISG Selection Master Type 2006) | 24.4 |
+| `lghost` | Laser Ghost (World, 317-0166) | 37.2 |
+| `mvpj` | MVP (set 1, Japan, FD1094 317-0142) | 22.8 |
+| `mvp` | MVP (set 2, US, FD1094 317-0143) | 22.9 |
+| `mwalkj` | Michael Jackson's Moonwalker (Japan) (FD1094/8751 317-0157) | 23.2 |
+| `mwalku` | Michael Jackson's Moonwalker (US) (FD1094/8751 317-0158) | 23.2 |
+| `mwalk` | Michael Jackson's Moonwalker (set 3, World, FD1094/8751 317-0159) | 23.2 |
+| `shinfz` | Shinobi / FZ-2006 (Korean System 16 bootleg) (ISG Selection Master Type 2006) | 24.6 |
 | `strkfgtrj` | Strike Fighter (Japan) | 24.1 |
 | `strkfgtr` | Strike Fighter (World) | 24.1 |
-| `tetrbx` | Tetris / Bloxeed (Korean System 16 bootleg) (ISG Selection Master Type 2006) | 22.9 |
-| `wwallyja` | Wally wo Sagase! (rev A, Japan, FD1094 317-0197A) | 26.1 |
-| `wwallyj` | Wally wo Sagase! (rev B, Japan, FD1094 317-0197B) | 26.1 |
+| `tetrbx` | Tetris / Bloxeed (Korean System 16 bootleg) (ISG Selection Master Type 2006) | 23.1 |
+| `wwallyja` | Wally wo Sagase! (rev A, Japan, FD1094 317-0197A) | 26.2 |
+| `wwallyj` | Wally wo Sagase! (rev B, Japan, FD1094 317-0197B) | 26.2 |
+
+Al límite, pueden arrancar o no / Borderline, may or may not start: `eswatj` (22.4 MB), `eswatu` (22.4 MB), `eswat` (22.4 MB), `wwallyjad` (22.1 MB), `wwallyjd` (22.1 MB)
 
 ### FBA_TAITO.ELF — 118
 
@@ -203,7 +254,7 @@
 | `undrfire` | Under Fire (World) | 89.3 |
 | `warriorb` | Warrior Blade - Rastan Saga Episode III (Japan) | 30.9 |
 
-### FBA_DATAEAST.ELF — 88
+### FBA_DATAEAST.ELF — 42
 
 | Zip | Juego / Game | MB |
 |---|---|---|
@@ -213,59 +264,19 @@
 | `boogwinga` | Boogie Wings (Asia v1.5, 92.12.07) | 32.7 |
 | `boogwing` | Boogie Wings (Euro v1.5, 92.12.07) | 32.7 |
 | `boogwingu` | Boogie Wings (USA v1.7, 92.12.14) | 32.7 |
-| `candance` | Cannon Dancer (Japan) | 36.0 |
 | `cninjabl` | Caveman Ninja (bootleg) | 26.9 |
-| `cninjau` | Caveman Ninja (US ver 4) | 22.9 |
-| `cninja1` | Caveman Ninja (World ver 1) | 22.9 |
-| `cninja` | Caveman Ninja (World ver 4) | 22.9 |
-| `chainrec` | Chain Reaction (World, Version 2.2, 1995.09.25) | 30.0 |
-| `charlien` | Charlie Ninja | 30.0 |
 | `darkseal2` | Dark Seal 2 (Japan v2.1) | 32.8 |
-| `deathbrd` | Death Brade (Japan ver JM-3) | 25.9 |
 | `dassault4` | Desert Assault (US 4 Players) | 25.9 |
 | `dassault` | Desert Assault (US) | 25.9 |
 | `dragngunj` | Dragon Gun (Japan) | 40.7 |
 | `dragngun` | Dragon Gun (US) | 40.7 |
 | `ddream95` | Dunk Dream '95 (Japan 1.4, EAM) | 23.8 |
-| `fghthistjb` | Fighter's History (Japan ver 41-04, DE-0380-1 PCB) | 32.4 |
-| `fghthistja` | Fighter's History (Japan ver 41-05, DE-0380-2 PCB) | 32.4 |
-| `fghthistj` | Fighter's History (Japan ver 41-07, DE-0395-1 PCB) | 32.4 |
-| `fghthistuc` | Fighter's History (US ver 42-03, DE-0380-2 PCB) | 32.4 |
-| `fghthistub` | Fighter's History (US ver 42-05, DE-0395-1 PCB) | 32.4 |
-| `fghthistua` | Fighter's History (US ver 42-06, DE-0395-1 PCB) | 32.4 |
-| `fghthistu` | Fighter's History (US ver 42-09, DE-0396-0 PCB) | 32.4 |
-| `fghthistb` | Fighter's History (World ver 43-05, DE-0380-2 PCB) | 32.4 |
-| `fghthista` | Fighter's History (World ver 43-07, DE-0380-2 PCB) | 32.4 |
-| `fghthist` | Fighter's History (World ver 43-09, DE-0395-1 PCB) | 32.4 |
-| `gangonta` | Ganbare! Gonta!! 2 / Party Time: Gonta the Diver II (Japan Release) | 36.0 |
 | `gunball` | Gun Ball (Japan) | 32.8 |
 | `hangzo` | Hangzo (Japan, prototype) | 34.8 |
-| `hvysmsha` | Heavy Smash (Asia version -4) | 23.5 |
-| `hvysmsh` | Heavy Smash (Europe version -2) | 23.5 |
-| `hvysmshj` | Heavy Smash (Japan version -2) | 23.5 |
 | `hoops96` | Hoops '96 (Europe/Asia 2.0) | 23.8 |
 | `hoops95` | Hoops (Europe/Asia 1.7) | 23.8 |
-| `joemacrj` | Joe & Mac Returns (Japan, Version 1.2, 1994.06.06) | 30.0 |
-| `joemacra` | Joe & Mac Returns (World, Version 1.0, 1994.05.19) | 30.0 |
-| `joemacr` | Joe & Mac Returns (World, Version 1.1, 1994.05.27) | 30.0 |
-| `magdrop` | Magical Drop (Japan, Version 1.1, 1995.06.21) | 30.0 |
-| `magdropp` | Magical Drop Plus 1 (Japan, Version 2.1, 1995.09.12) | 30.0 |
-| `mutantf2` | Mutant Fighter (World ver EM-2) | 25.9 |
-| `mutantf3` | Mutant Fighter (World ver EM-3) | 25.9 |
-| `mutantf4` | Mutant Fighter (World ver EM-4) | 25.9 |
-| `mutantf` | Mutant Fighter (World ver EM-5) | 25.9 |
-| `nslasherj` | Night Slashers (Japan Rev 1.2, DE-0397-0 PCB) | 35.3 |
-| `nslasher` | Night Slashers (Korea Rev 1.3, DE-0397-0 PCB) | 35.3 |
-| `nslashers` | Night Slashers (Over Sea Rev 1.2, DE-0397-0 PCB) | 35.3 |
-| `nslasheru` | Night Slashers (US Rev 1.2, DE-0395-1 PCB) | 35.3 |
 | `nitrobal` | Nitro Ball (World, set 1) | 32.8 |
 | `nitrobala` | Nitro Ball (World, set 2) | 32.8 |
-| `osman` | Osman (World) | 36.0 |
-| `prtytime` | Party Time: Gonta the Diver II / Ganbare! Gonta!! 2 (World Release) | 36.0 |
-| `robocop2` | Robocop 2 (Euro/Asia v0.10) | 23.9 |
-| `robocop2j` | Robocop 2 (Japan v0.11) | 23.9 |
-| `robocop2ua` | Robocop 2 (US v0.05) | 23.9 |
-| `robocop2u` | Robocop 2 (US v0.10) | 23.9 |
 | `rohga1` | Rohga Armor Force (Asia/Europe v3.0 Set 1) | 34.8 |
 | `rohga2` | Rohga Armor Force (Asia/Europe v3.0 Set 2) | 34.8 |
 | `rohga` | Rohga Armor Force (Asia/Europe v5.0) | 34.8 |
@@ -278,14 +289,8 @@
 | `stadhr96j` | Stadium Hero '96 (Japan, EAD) | 39.8 |
 | `stadhr96u` | Stadium Hero '96 (USA, EAH) | 39.8 |
 | `stadhr96` | Stadium Hero '96 (World, EAJ) | 39.8 |
-| `stoneage` | Stoneage (bootleg of Caveman Ninja) | 22.9 |
-| `joemac` | Tatakae Genshizin Joe & Mac (Japan ver 1) | 22.9 |
 | `tattassa` | Tattoo Assassins (Asia prototype) | 68.3 |
 | `tattass` | Tattoo Assassins (US prototype) | 68.3 |
-| `edrandyj` | The Cliffhanger - Edward Randy (Japan ver 3) | 25.9 |
-| `edrandy1` | The Cliffhanger - Edward Randy (World ver 1) | 25.9 |
-| `edrandy2` | The Cliffhanger - Edward Randy (World ver 2) | 25.9 |
-| `edrandy` | The Cliffhanger - Edward Randy (World ver 3) | 25.9 |
 | `ragtimea` | The Great Ragtime Show (Japan v1.3, 92.11.26) | 32.7 |
 | `ragtime` | The Great Ragtime Show (Japan v1.5, 92.12.07) | 32.7 |
 | `thndzonej` | Thunder Zone (Japan) | 25.9 |
@@ -295,6 +300,8 @@
 | `wizdfire` | Wizard Fire (Over Sea v2.1) | 32.8 |
 | `wizdfireu` | Wizard Fire (US v1.1) | 32.8 |
 | `wolffang` | Wolf Fang -Kuhga 2001- (Japan) | 34.8 |
+
+Al límite, pueden arrancar o no / Borderline, may or may not start: `captavena` (22.4 MB), `captaven` (22.4 MB), `captavenj` (22.4 MB), `captavene` (22.4 MB), `captavenua` (22.4 MB), `captavenuu` (22.4 MB), `captavenu` (22.4 MB), `deathbrd` (22.6 MB), `mutantf2` (22.6 MB), `mutantf3` (22.6 MB), `mutantf4` (22.6 MB), `mutantf` (22.6 MB)
 
 ### FBA_IREM.ELF — 3
 
@@ -733,7 +740,8 @@
 Estos juegos no se pudieron medir en el PC (la prueba necesita las ROMs reales). Pueden funcionar o no. / These could not be measured on PC (the test needs the real ROMs). They may or may not work.
 
 - **FBA.ELF (clásicos / classics)** (45): `alphaone`, `alphaonea`, `bradley`, `bwidow`, `bzone`, `bzonea`, `bzonec`, `ccastles`, `ccastles1`, `ccastles2`, `ccastles3`, `ccastlesf`, `ccastlesg`, `ccastlesj`, `ccastlesp`, `cloud9`, `dotrone`, `esb`, `firebeas`, `gravitar`, `gravitar1`, `gravitar2`, `jedi`, `llander`, `llander1`, `lunarba1`, `lunarbat`, `mhavoc`, `mhavoc2`, `mhavocp`, `mhavocrv`, `redbaron`, `redbarona`, `spacduel`, `spacduel0`, `spacduel1`, `starwars`, `starwars1`, `starwarso`, `tempest`, `tempest1`, `tempest1r`, `tempest2`, `tempest3`, `temptube`
-- **FBA_KONAMI.ELF** (63): `bucky`, `buckyaa`, `buckyaab`, `buckyea`, `buckyjaa`, `buckyuab`, `dadandrn`, `gaiapols`, `gaiapolsj`, `gaiapolsu`, `gijoe`, `gijoea`, `gijoeea`, `gijoej`, `gijoeu`, `lethalen`, `lethaleneaa`, `lethaleneab`, `lethaleneae`, `lethalenua`, `lethalenub`, `lethalenux`, `metamrph`, `metamrpha`, `metamrphe`, `metamrphj`, `metamrphu`, `mmaulers`, `moomesa`, `moomesaaab`, `moomesauab`, `moomesauac`, `mtlchamp`, `mtlchamp1`, `mtlchampa`, `mtlchampj`, `mtlchampu`, `mtlchampu1`, `mystwarr`, `mystwarra`, `mystwarraa`, `mystwarrj`, `mystwarru`, `orius`, `viostorm`, `viostorma`, `viostormab`, `viostormeb`, `viostormj`, `viostormu`, `viostormub`, `xexex`, `xexexa`, `xexexj`, `xmen`, `xmen2pa`, `xmen2pe`, `xmen2pj`, `xmen2pu`, `xmena`, `xmenaa`, `xmene`, `xmenj`
+- **FBA_KONAMI.ELF** (4): `atlantol`, `hipoly`, `hyprolymb`, `hyprolymba`
+- **FBA_SEGA.ELF** (5): `altbeast`, `goldnaxe`, `goldnaxe2`, `tturfu`, `wrestwar`
 - **FBA_PSIKYO.ELF** (28): `daraku`, `dragnblz`, `gnbarich`, `gunbird2`, `gunbird2a`, `hgkairak`, `hotdebut`, `hotgm4ev`, `hotgmck`, `hotgmck3`, `hotgmcki`, `loderndf`, `loderndfa`, `mjgtaste`, `s1945`, `s1945a`, `s1945ii`, `s1945iii`, `s1945j`, `s1945k`, `sbomber`, `sbombera`, `soldivid`, `soldividk`, `tengai`, `tengaij`, `tgm2`, `tgm2p`
 - **FBA_VARIOS.ELF** (72): `aliencha`, `alienchac`, `aligator`, `aligators`, `aligatorun`, `aligatoruna`, `assault`, `assaultj`, `assaultp`, `asurabld`, `asurabus`, `asurabusa`, `balcube`, `bang`, `bangball`, `bangj`, `batlbubl`, `bubbletr`, `bubbletrj`, `burnforc`, `burnforco`, `cosmogng`, `daitorida`, `deroon`, `deroon2`, `deroona`, `dirtfoxj`, `dsaber`, `dsabera`, `dsaberj`, `finehour`, `gollygho`, `kyukaidk`, `kyukaidko`, `lordgun`, `luckywld`, `luckywldj`, `maniacsq`, `maniacsqa`, `maniacsqu`, `marvland`, `marvlandj`, `metlhawk`, `metlhawkj`, `mirninja`, `msgogo`, `ordyne`, `ordynej`, `ordyneje`, `phelios`, `pheliosj`, `rthun2`, `rthun2j`, `sgunner`, `sgunner2`, `sgunner2j`, `sgunnerj`, `snowboar`, `snowboara`, `sws`, `sws92`, `sws92g`, `sws93`, `tkdensho`, `tkdenshoa`, `touchgo`, `touchgoe`, `touchgok`, `touchgon`, `valkyrie`, `wrally2`, `wrally2a`
 - **FBA_ATARI.ELF** (61): `badlands`, `batman`, `blstroid`, `blstroid2`, `blstroid3`, `blstroidg`, `blstroidh`, `eprom`, `gaunt2`, `gaunt22p`, `gaunt22p1`, `gaunt22pg`, `gaunt2g`, `gauntlet`, `gauntlet2p`, `gauntlet2pg`, `gauntlet2pg1`, `gauntlet2pj`, `gauntlet2pj2`, `gauntlet2pr3`, `gauntletg`, `gauntletgr3`, `gauntletgr6`, `gauntletgr8`, `gauntletj`, `gauntletj12`, `gauntletr1`, `gauntletr2`, `gauntletr4`, `gauntletr5`, `gauntletr7`, `gauntletr9`, `gauntlets`, `hydra`, `hydrap`, `pitfight`, `skullxbo`, `thunderj`, `thunderja`, `toobin`, `toobin1`, `toobin2`, `toobin2e`, `toobine`, `toobing`, `vindctr2`, `vindctr2r1`, `vindctr2r2`, `vindictr`, `vindictr1`, `vindictr2`, `vindictr4`, `vindictre`, `vindictre3`, `vindictre4`, `vindictrg`, `xybots`, `xybots0`, `xybots1`, `xybotsf`, `xybotsg`

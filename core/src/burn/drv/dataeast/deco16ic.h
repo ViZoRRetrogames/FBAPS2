@@ -43,6 +43,15 @@ void deco16_pf12_update();
 void deco16_pf34_update();
 void deco16_pf3_update();
 
+void deco16_set_packed(INT32 layers, UINT8 *spr0, UINT8 *spr1);	// PS2: graficos a 4 bits por pixel
+UINT8 *deco16_unpack_sprite(const UINT8 *gfx, INT32 code);
+void deco16_tile_decode_packed(UINT8 *src, UINT8 *dst, INT32 len, INT32 type);
+void deco16_sprite_decode_packed(UINT8 *gfx, INT32 len);
+extern INT32 deco16gs_ztest;
+INT32 deco16_gs_combined(INT32 tmap_lo, INT32 tmap_hi, INT32 pal256, INT32 priority);	// PS2
+extern INT32 (*deco16gs_alpha)(INT32 colour);
+void deco16GsInit(INT32 ncolours, UINT8 *spr0, INT32 len0, UINT8 *spr1, INT32 len1);	// PS2
+
 #define DECO16_LAYER_OPAQUE		0x010000
 #define DECO16_LAYER_PRIORITY(x)	((x) & 0xff)
 #define DECO16_LAYER_8BITSPERPIXEL	0x100000

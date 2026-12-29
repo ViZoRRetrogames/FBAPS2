@@ -892,6 +892,7 @@ static UINT8 C68KFetchByte(UINT32 a) { return FetchByte(a); }
 static UINT16 C68KFetchWord(UINT32 a) { return FetchWord(a); }
 extern "C" {
 	extern unsigned int c68k_wcount, c68k_jn, c68k_jgen, c68k_io_epoch;
+	extern int ps2_hwread_stable;
 	extern unsigned char *c68k_jaddr[C68K_JMAX];
 	extern unsigned char c68k_jold[C68K_JMAX];
 	extern int c68k_idle_on;
@@ -912,15 +913,22 @@ static UINT8 C68KReadByte(UINT32 a)
 	a &= 0xFFFFFF;
 	UINT8 *pr = FIND_R(a);
 	if ((uintptr_t)pr >= SEK_MAXHANDLER) return pr[(a ^ 1) & SEK_PAGEM];
-	c68k_io_epoch++;
-	return pSekExt->ReadByte[(uintptr_t)pr](a);
+	// el driver puede avisar de que lo leido no cambia dentro de un trozo de
+	// ejecucion (memoria compartida, mandos, bit de vblank): SEK_STABLE_READ()
+	ps2_hwread_stable = 0;
+	UINT8 r = pSekExt->ReadByte[(uintptr_t)pr](a);
+	if (!ps2_hwread_stable) c68k_io_epoch++;
+	return r;
 }
 static UINT16 C68KReadWord(UINT32 a)
 {
 	a &= 0xFFFFFF;
 	UINT8 *pr = FIND_R(a);
-	if ((uintptr_t)pr < SEK_MAXHANDLER) c68k_io_epoch++;
-	return ReadWord(a);
+	if ((uintptr_t)pr >= SEK_MAXHANDLER) return ReadWord(a);
+	ps2_hwread_stable = 0;
+	UINT16 r = ReadWord(a);
+	if (!ps2_hwread_stable) c68k_io_epoch++;
+	return r;
 }
 static void C68KWriteByte(UINT32 a, UINT8 d)
 {

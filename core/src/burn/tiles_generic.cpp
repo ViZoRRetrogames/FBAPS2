@@ -15,6 +15,7 @@ Otherwise, use the Transfer code as usual.
 ================================================================================================*/
 
 #include "tiles_generic.h"
+#include "ps2_gslist.h"
 
 UINT8* pTileData;
 INT32 nScreenWidth, nScreenHeight;
@@ -47,6 +48,8 @@ INT32 GenericTilesInit()
 
 INT32 GenericTilesExit()
 {
+	if (nPS2GsGen) PS2GsExit();
+
 	nScreenWidth = nScreenHeight = 0;
 	nScreenWidthMax = nScreenHeightMax = 0;
 	nScreenHeightMin = nScreenWidthMin = 0;
@@ -142,6 +145,7 @@ static INT32 nTransWidth, nTransHeight;
 
 void BurnTransferClear()
 {
+	if (PS2GsGenOn()) { PS2GsFill(0, 0, 0, nPS2GsWidth, nPS2GsHeight); return; }
 #if defined FBA_DEBUG
 	if (!Debug_BurnTransferInitted) bprintf(PRINT_ERROR, _T("BurnTransferClear called without init\n"));
 #endif
@@ -162,6 +166,7 @@ void BurnPrioClear()
 
 void BurnTransferClear(UINT16 nFillPattern)
 {
+	if (PS2GsGenOn()) { PS2GsFill(nFillPattern, 0, 0, nPS2GsWidth, nPS2GsHeight); return; }
 #if defined FBA_DEBUG
 	if (!Debug_BurnTransferInitted) bprintf(PRINT_ERROR, _T("BurnTransferClear called without init\n"));
 #endif
@@ -174,6 +179,7 @@ void BurnTransferClear(UINT16 nFillPattern)
 
 INT32 BurnTransferCopy(UINT32* pPalette)
 {
+	if (PS2GsGenOn()) { PS2GsGenFinish(pPalette); pBurnDrvPalette = pPalette; return 0; }	// PS2: pinta el GS
 #if defined FBA_DEBUG
 	if (!Debug_BurnTransferInitted) bprintf(PRINT_ERROR, _T("BurnTransferCopy called without init\n"));
 #endif
@@ -352,6 +358,7 @@ void GfxDecodeSingle(INT32 which, INT32 numPlanes, INT32 xSize, INT32 ySize, INT
 
 void Render8x8Tile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 0); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile called without init\n"));
 #endif
@@ -375,6 +382,7 @@ void Render8x8Tile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 Sta
 
 void Render8x8Tile_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 0); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -409,6 +417,7 @@ void Render8x8Tile_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT3
 
 void Render8x8Tile_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 1); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_FlipX called without init\n"));
 #endif
@@ -432,6 +441,7 @@ void Render8x8Tile_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT
 
 void Render8x8Tile_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 1); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_FlipX(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -466,6 +476,7 @@ void Render8x8Tile_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX
 
 void Render8x8Tile_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 2); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_FlipY called without init\n"));
 #endif
@@ -489,6 +500,7 @@ void Render8x8Tile_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT
 
 void Render8x8Tile_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 2); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_FlipY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -523,6 +535,7 @@ void Render8x8Tile_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX
 
 void Render8x8Tile_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 3); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_FlipXY called without init\n"));
 #endif
@@ -546,6 +559,7 @@ void Render8x8Tile_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, IN
 
 void Render8x8Tile_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 3); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_FlipXY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -584,6 +598,7 @@ void Render8x8Tile_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 Start
 
 void Render8x8Tile_Mask(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 0); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_Mask called without init\n"));
 #endif
@@ -608,6 +623,7 @@ void Render8x8Tile_Mask(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT3
 
 void Render8x8Tile_Mask_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 0); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_Mask(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -642,6 +658,7 @@ void Render8x8Tile_Mask_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX,
 
 void Render8x8Tile_Mask_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 1); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_Mask_FlipX called without init\n"));
 #endif
@@ -666,6 +683,7 @@ void Render8x8Tile_Mask_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX
 
 void Render8x8Tile_Mask_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 1); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_Mask_FlipX(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -700,6 +718,7 @@ void Render8x8Tile_Mask_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 S
 
 void Render8x8Tile_Mask_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 2); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_Mask_FlipY called without init\n"));
 #endif
@@ -724,6 +743,7 @@ void Render8x8Tile_Mask_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX
 
 void Render8x8Tile_Mask_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 2); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_Mask_FlipY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -758,6 +778,7 @@ void Render8x8Tile_Mask_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 S
 
 void Render8x8Tile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 3); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render8x8Tile_Mask_FlipXY called without init\n"));
 #endif
@@ -782,6 +803,7 @@ void Render8x8Tile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 Start
 
 void Render8x8Tile_Mask_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(8, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 3); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 8 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 8 <= nScreenHeightMax) {
 		Render8x8Tile_Mask_FlipXY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -820,6 +842,7 @@ void Render8x8Tile_Mask_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 
 
 void Render16x16Tile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 0); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile called without init\n"));
 #endif
@@ -851,6 +874,7 @@ void Render16x16Tile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 S
 
 void Render16x16Tile_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 0); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -893,6 +917,7 @@ void Render16x16Tile_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, IN
 
 void Render16x16Tile_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 1); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_FlipX called without init\n"));
 #endif
@@ -924,6 +949,7 @@ void Render16x16Tile_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, I
 
 void Render16x16Tile_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 1); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_FlipX(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -966,6 +992,7 @@ void Render16x16Tile_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 Star
 
 void Render16x16Tile_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 2); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_FlipY called without init\n"));
 #endif
@@ -997,6 +1024,7 @@ void Render16x16Tile_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, I
 
 void Render16x16Tile_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 2); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_FlipY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -1039,6 +1067,7 @@ void Render16x16Tile_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 Star
 
 void Render16x16Tile_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 3); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_FlipXY called without init\n"));
 #endif
@@ -1070,6 +1099,7 @@ void Render16x16Tile_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, 
 
 void Render16x16Tile_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, -1, nPaletteOffset, pTile, 3); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_FlipXY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nPaletteOffset, pTile);
@@ -1116,6 +1146,7 @@ void Render16x16Tile_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 Sta
 
 void Render16x16Tile_Mask(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 0); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_Mask called without init\n"));
 #endif
@@ -1148,6 +1179,7 @@ void Render16x16Tile_Mask(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, IN
 
 void Render16x16Tile_Mask_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 0); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_Mask(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -1190,6 +1222,7 @@ void Render16x16Tile_Mask_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 Start
 
 void Render16x16Tile_Mask_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 1); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_Mask_FlipX called without init\n"));
 #endif
@@ -1222,6 +1255,7 @@ void Render16x16Tile_Mask_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 Star
 
 void Render16x16Tile_Mask_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 1); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_Mask_FlipX(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -1264,6 +1298,7 @@ void Render16x16Tile_Mask_FlipX_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32
 
 void Render16x16Tile_Mask_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 2); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_Mask_FlipY called without init\n"));
 #endif
@@ -1296,6 +1331,7 @@ void Render16x16Tile_Mask_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 Star
 
 void Render16x16Tile_Mask_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 2); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_Mask_FlipY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);
@@ -1338,6 +1374,7 @@ void Render16x16Tile_Mask_FlipY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32
 
 void Render16x16Tile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 3); return; }
 #if defined FBA_DEBUG
 	if (!Debug_GenericTilesInitted) bprintf(PRINT_ERROR, _T("Render16x16Tile_Mask_FlipXY called without init\n"));
 #endif
@@ -1370,6 +1407,7 @@ void Render16x16Tile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 Sta
 
 void Render16x16Tile_Mask_FlipXY_Clip(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
 {
+	if (PS2GsGenOn()) { PS2GsGenTile(16, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile, 3); return; }
 	/* PS2: si la loseta cabe entera no hace falta comprobar cada pixel */
 	if (StartX >= nScreenWidthMin && StartX + 16 <= nScreenWidthMax && StartY >= nScreenHeightMin && StartY + 16 <= nScreenHeightMax) {
 		Render16x16Tile_Mask_FlipXY(pDestDraw, nTileNumber, StartX, StartY, nTilePalette, nColourDepth, nMaskColour, nPaletteOffset, pTile);

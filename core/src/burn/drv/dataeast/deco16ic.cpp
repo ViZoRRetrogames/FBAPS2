@@ -2,6 +2,9 @@
 #include "bitswap.h"
 #include "deco146.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
+
+static INT32 d16gs_nolayer = 0;		// PS2: mapa de prioridad recien borrado, sin capas encima
 
 static INT32 deco16_layer_size[4];
 static INT32 deco16_layer_height[4];
@@ -66,7 +69,25 @@ INT32 deco16_get_tilemap_size(INT32 tmap)
 
 void deco16_draw_prio_sprite(UINT16 *dest, UINT8 *gfx, INT32 code, INT32 color, INT32 sx, INT32 sy, INT32 flipx, INT32 flipy, INT32 pri, INT32 spri)
 {
-	gfx += code * 0x100;
+	if (PS2GsGenOn()) {
+		const INT32 b = PS2GsGenBank(gfx, 16);
+		sy -= deco16_global_y_offset; sx -= deco16_global_x_offset;
+		if (b < 0 || spri != -1 || (color & 15)) { PS2GsGenUnsupported(); return; }
+		if (sx <= -16 || sy <= -16 || sx >= nPS2GsWidth || sy >= nPS2GsHeight || !(PS2GsPens(b, code) & 0xfffe)) return;
+		if (pri == -1) PS2GsRunEnd();		// se pinta siempre encima
+		else {
+			PS2GsRunBegin();				// manda el primero que se pinta
+			INT32 z = 0;
+			while (z < 32 && !((pri >> z) & 1)) z++;	// lo tapan las capas de esa prioridad en adelante
+			nPS2GsCurZ = (z == 32) ? 254 : z + 1; nPS2GsCurZFlags = PS2GS_ZTEST;
+			if (d16gs_nolayer) { if (z == 0) return; nPS2GsCurZFlags = 0; }
+		}
+		PS2GsAdd(b, code, color >> 4, sx, sy, 16, 16, (flipx ? PS2GS_FLIPX : 0) | (flipy ? PS2GS_FLIPY : 0));
+		nPS2GsCurZFlags = 0;
+		return;
+	}
+
+	{ UINT8 *u = deco16_unpack_sprite(gfx, code); if (u) gfx = u; else gfx += code * 0x100; }	// PS2
 
 	INT32 flip = 0;
 	if (flipx) flip |= 0x0f;
@@ -253,9 +274,19 @@ void deco16_draw_alphaprio_sprite(UINT32 *palette, UINT8 *gfx, INT32 code, INT32
 	}
 }
 
+static UINT8 deco16_palcopy[0x2000];
+static UINT32 *deco16_palcopy_of = NULL;
+
 void deco16_palette_recalculate(UINT32 *palette, UINT8 *pal)
 {
 	UINT16 *p = (UINT16*)pal;
+
+	/* PS2: si no ha cambiado nada no se vuelve a convertir */
+	const INT32 nLen = BurnDrvGetPaletteEntries() * 2 * sizeof(UINT16);
+	if (nLen <= (INT32)sizeof(deco16_palcopy)) {
+		if (deco16_palcopy_of == palette && !memcmp(deco16_palcopy, pal, nLen)) return;
+		memcpy(deco16_palcopy, pal, nLen); deco16_palcopy_of = palette;
+	}
 
 	for (INT32 i = 0; i < BurnDrvGetPaletteEntries() * 2; i+=2)
 	{
@@ -293,6 +324,56 @@ void deco16_tile_decode(UINT8 *src, UINT8 *dst, INT32 len, INT32 type)
 	BurnFree (tmp);
 }
 
+// ---- PS2: graficos a 4 bits por pixel (la mitad de memoria) ----
+// Dos pixeles por byte, el de la izquierda en los 4 bits bajos: asi los lee el GS.
+// Si pinta el procesador, cada casilla se desempaqueta en el momento.
+static INT32 deco16_packed_layers = 0;				// bit n: deco16_graphics[n] esta empaquetado
+static UINT8 *deco16_packed_spr[2] = { NULL, NULL };
+
+void deco16_set_packed(INT32 layers, UINT8 *spr0, UINT8 *spr1)
+{
+	deco16_packed_layers = layers; deco16_packed_spr[0] = spr0; deco16_packed_spr[1] = spr1;
+}
+
+static inline void d16_unpack(const UINT8 *s, UINT8 *d, INT32 n) { for (INT32 i = 0; i < n; i += 2, s++) { d[i] = *s & 15; d[i + 1] = *s >> 4; } }
+static inline void d16_pack(const UINT8 *s, UINT8 *d, INT32 n) { for (INT32 i = 0; i < n; i += 2) *d++ = (s[i] & 15) | (s[i + 1] << 4); }
+
+// devuelve la casilla de 16x16 desempaquetada, o NULL si esos graficos no estan empaquetados
+UINT8 *deco16_unpack_sprite(const UINT8 *gfx, INT32 code)
+{
+	static UINT8 tile[256];
+	if (gfx == NULL || (gfx != deco16_packed_spr[0] && gfx != deco16_packed_spr[1])) return NULL;
+	d16_unpack(gfx + code * 128, tile, 256);
+	return tile;
+}
+
+// src y dst tienen que ser zonas distintas
+void deco16_tile_decode_packed(UINT8 *src, UINT8 *dst, INT32 len, INT32 type)
+{
+	INT32 Plane[4]  = { ((len / 2) * 8) + 8, ((len / 2) * 8) + 0, 8, 0 };
+	INT32 XOffs[16] = { STEP8(256,1), STEP8(0,1) };
+	INT32 YOffs[16] = { STEP16(0,16) };
+	UINT8 tmp[256 * 16];
+	const INT32 px = type ? 64 : 256, raw = type ? 16 : 64, num = (len * 2) / px, step = sizeof(tmp) / px;
+	for (INT32 i = 0; i < num; i += step) {
+		GfxDecode(step, 4, type ? 8 : 16, type ? 8 : 16, Plane, XOffs + (type ? 8 : 0), YOffs, raw * 8, src + i * raw, tmp);
+		d16_pack(tmp, dst + i * (px / 2), sizeof(tmp));
+	}
+}
+
+// en el sitio
+void deco16_sprite_decode_packed(UINT8 *gfx, INT32 len)
+{
+	INT32 Plane[4] = { 24,8,16,0 };
+	INT32 XOffs[16] = { STEP8(512,1), STEP8(0, 1) };
+	INT32 YOffs[16] = { STEP16(0,32)};
+	UINT8 tmp[256 * 16];
+	for (INT32 i = 0; i < len; i += 128 * 16) {
+		GfxDecode(16, 4, 16, 16, Plane, XOffs, YOffs, 0x400, gfx + i, tmp);
+		d16_pack(tmp, gfx + i, sizeof(tmp));
+	}
+}
+
 void deco16_sprite_decode(UINT8 *gfx, INT32 len)
 {
 	INT32 Plane[4] = { 24,8,16,0 };
@@ -315,6 +396,149 @@ INT32 deco16_layer_enabled(INT32 tmap)
 {
 	UINT8 control0 = deco16_pf_control[tmap >> 1][5] >> ((tmap & 1) << 3) & 0xff;
 	return (control0 & 0x80);
+}
+
+// PS2: capa del chip dibujada por el GS (ver ps2_gslist.h). La prioridad de cada capa
+// se apunta como profundidad; los sprites se comparan con ella.
+static struct { UINT16 *vram; INT32 size16, shift, control, tilebank, gfxmask, colmask, colbank, bank, limit; UINT32 draw; } d16gs;
+static inline INT32 Deco16GsZ(INT32 pri) { return (pri & 0x80) ? 255 : 1 + (pri & 0x1f); }
+
+INT32 deco16gs_ztest = 0;							// != 0: la capa no apunta profundidad, la compara con este valor
+INT32 (*deco16gs_alpha)(INT32 colour) = NULL;		// transparencia de cada color de la capa (0 = no pintar, 128 = opaco)
+
+static INT32 Deco16GsTile(INT32 col, INT32 row, PS2GsCell *c)
+{
+	INT32 ofst;
+	if (!d16gs.size16) ofst = (row << d16gs.shift) | col;
+	else ofst = (col & 0x1f) + ((row & 0x1f) << 5) + ((col & 0x20) << 5) + ((row & 0x20) << 6);
+	INT32 code = BURN_ENDIAN_SWAP_INT16(d16gs.vram[ofst]), color = code >> 12;
+	c->flags = 0;
+	if ((color & 8) && (d16gs.control & 3)) { c->flags = d16gs.control & 3; color &= 7; }
+	c->code = ((code & 0xfff) | d16gs.tilebank) & d16gs.gfxmask;
+	c->pal = (color & d16gs.colmask) + d16gs.colbank;
+	c->bank = d16gs.bank;
+	if (deco16gs_alpha) { const INT32 a = deco16gs_alpha(c->pal); if (a <= 0) return 0; c->a = (a >= 128) ? 0 : a; }
+	if (d16gs.draw == 0xffff) { c->flags |= PS2GS_VAR_OPAQUE; return 1; }
+	if ((INT32)c->code >= d16gs.limit) return 0;		// fuera de los graficos: vacia
+	const UINT32 pens = PS2GsPens(d16gs.bank, c->code);
+	if (!(pens & d16gs.draw)) return 0;
+	if (d16gs.draw != 0xfffe) { c->flags |= PS2GS_VAR_OPAQUE; c->pal = PS2GsGenPal(c->pal, ~d16gs.draw & 0xffff); }
+	return 1;
+}
+
+static void Deco16GsSetScroll(PS2GsScroll *s, INT16 *linex, INT32 tmap, INT32 size, INT32 top, INT32 bottom)
+{
+	s->size_sh = (size == 16) ? 4 : 3;
+	s->hmask = deco16_layer_height[tmap] * size - 1; s->wmask = deco16_layer_size[tmap] * size - 1;
+	d16gs.shift = (s->wmask & 0x100) ? 6 : 5;
+	s->x = s->y = 0; s->top = top; s->bottom = bottom;
+	const INT32 rows = deco16_scroll_rows[tmap], cols = deco16_scroll_cols[tmap];
+	for (INT32 y = top; y < bottom; y++) {
+		const INT32 ry = (y + deco16_yscroll[tmap] + deco16_global_y_offset) & s->hmask;
+		linex[y] = deco16_scroll_x[tmap][(rows >= 0x8000) ? 0 : ry / rows] & s->wmask;
+	}
+	s->linex = linex;
+	s->coly = NULL;
+	if (cols > s->wmask) s->y = deco16_scroll_y[tmap][0];
+	else {
+		s->coly = deco16_scroll_y[tmap]; s->coly_sh = 0;
+		while ((1 << s->coly_sh) < cols) s->coly_sh++;
+		s->coly_mask = s->wmask >> s->coly_sh;
+	}
+}
+
+static void Deco16GsLayer(INT32 top, INT32 bottom, INT32 tmap, INT32 select, INT32 size, INT32 priority, const UINT8 *tmask)
+{
+	static INT16 linex[256];
+	PS2GsBank *b = &PS2GsBanks[select];
+	PS2GsRunEnd();
+	if (b->gfx != deco16_graphics[select] || b->tw != size) {	// graficos cambiados
+		if (b->pens) { BurnFree(b->pens); b->pens = NULL; }
+		if (deco16_graphics_mask[select] + 1 > (INT32)b->count) { PS2GsGenUnsupported(); return; }
+		b->gfx = deco16_graphics[select]; b->gen++;
+	}
+	d16gs.vram = (UINT16*)deco16_pf_ram[tmap]; d16gs.size16 = size == 16;
+	d16gs.control = deco16_pf_control[tmap / 2][6]; if (tmap & 1) d16gs.control >>= 8;
+	d16gs.tilebank = deco16_pf_bank[tmap]; d16gs.gfxmask = deco16_graphics_mask[select];
+	d16gs.colmask = deco16_pf_colormask[tmap]; d16gs.colbank = deco16_pf_colorbank[tmap] >> 4;
+	d16gs.bank = select; d16gs.draw = 0;
+	d16gs.limit = deco16_graphics_size[select] / (size * size);
+	for (INT32 i = 0; i < 16; i++) if (!tmask[i]) d16gs.draw |= 1 << i;
+
+	PS2GsScroll s;
+	s.tile = Deco16GsTile;
+	Deco16GsSetScroll(&s, linex, tmap, size, top, bottom);
+	nPS2GsCurZ = Deco16GsZ(priority); nPS2GsCurZFlags = PS2GS_ZWRITE;
+	if (deco16gs_ztest) { nPS2GsCurZ = deco16gs_ztest; nPS2GsCurZFlags = PS2GS_ZTEST; }
+	d16gs_nolayer = 0;
+	PS2GsDrawScroll(&s);
+	nPS2GsCurZFlags = 0;
+}
+
+// Dos capas de 16 colores que juntas forman un fondo de 256 (una da los bits bajos y la otra
+// los altos). Cada casilla se compone una vez y el GS la reutiliza mientras no cambie.
+// Devuelve 0 si las capas no van a la par (entonces lo pinta el procesador).
+static INT32 d16mix_sel, d16mix_pal;
+static struct { const UINT16 *vram; INT32 control, bank; } d16mix[2];
+
+static void Deco16MixFetch(UINT32 key, UINT8 *dst)
+{
+	memset(dst, 0, 256);
+	for (INT32 k = 0; k < 2; k++, key >>= 16) {
+		const INT32 code = key & 0x3fff, fx = (key & 0x4000) ? 15 : 0, fy = (key & 0x8000) ? 15 : 0, sh = k * 4;
+		if (code >= deco16_graphics_size[d16mix_sel] / 256) continue;
+		for (INT32 y = 0; y < 16; y++) {
+			UINT8 row[16]; const UINT8 *src; UINT8 *d = dst + y * 16;
+			if ((deco16_packed_layers >> d16mix_sel) & 1) { d16_unpack(deco16_graphics[d16mix_sel] + code * 128 + (y ^ fy) * 8, row, 16); src = row; }
+			else src = deco16_graphics[d16mix_sel] + code * 256 + (y ^ fy) * 16;
+			for (INT32 x = 0; x < 16; x++) d[x] |= (src[x ^ fx] & 15) << sh;
+		}
+	}
+}
+
+static INT32 Deco16MixTile(INT32 col, INT32 row, PS2GsCell *c)
+{
+	const INT32 ofst = (col & 0x1f) + ((row & 0x1f) << 5) + ((col & 0x20) << 5) + ((row & 0x20) << 6);
+	UINT32 key = 0;
+	for (INT32 k = 0; k < 2; k++) {
+		const INT32 code = BURN_ENDIAN_SWAP_INT16(d16mix[k].vram[ofst]);
+		UINT32 v = ((code & 0xfff) | d16mix[k].bank) & deco16_graphics_mask[d16mix_sel];
+		if (code & 0x8000) v |= (d16mix[k].control & 3) << 14;
+		key |= v << (k * 16);
+	}
+	c->code = key; c->pal = d16mix_pal; c->flags = 0; c->bank = PS2GS_BANK_MIX8;
+	return 1;
+}
+
+INT32 deco16_gs_combined(INT32 tmap_lo, INT32 tmap_hi, INT32 pal256, INT32 priority)
+{
+	static INT16 lx[2][256]; PS2GsScroll s[2];
+	const INT32 t[2] = { tmap_lo, tmap_hi };
+	if (!PS2GsGenOn() || nPS2GsWidth > 320 || nPS2GsHeight > 256) return 0;
+	d16mix_sel = tmap_lo & 2;
+	if (d16mix_sel != 2 || (tmap_hi & 2) != 2 || deco16_graphics_mask[2] > 0x3fff) return 0;
+	for (INT32 k = 0; k < 2; k++) {
+		if (!deco16_layer_enabled(t[k]) || deco16_layer_size_select[t[k]] != 1) return 0;
+		Deco16GsSetScroll(&s[k], lx[k], t[k], 16, 0, nPS2GsHeight);
+		d16mix[k].vram = (UINT16*)deco16_pf_ram[t[k]]; d16mix[k].bank = deco16_pf_bank[t[k]];
+		d16mix[k].control = deco16_pf_control[t[k] / 2][6]; if (t[k] & 1) d16mix[k].control >>= 8;
+	}
+	if (s[0].wmask != s[1].wmask || s[0].hmask != s[1].hmask || memcmp(lx[0], lx[1], nPS2GsHeight * sizeof(INT16))) return 0;
+	if ((s[0].coly == NULL) != (s[1].coly == NULL)) return 0;
+	if (s[0].coly == NULL) { if ((s[0].y ^ s[1].y) & s[0].hmask) return 0; }
+	else {
+		if (s[0].coly_sh != s[1].coly_sh) return 0;
+		for (INT32 i = 0; i <= s[0].coly_mask; i++) if ((s[0].coly[i] ^ s[1].coly[i]) & s[0].hmask) return 0;
+	}
+	PS2GsRunEnd();
+	pPS2GsMixFetch = Deco16MixFetch;
+	PS2GsMixPalette(pal256); d16mix_pal = pal256;
+	s[0].tile = Deco16MixTile;
+	nPS2GsCurZ = Deco16GsZ(priority); nPS2GsCurZFlags = PS2GS_ZWRITE;
+	d16gs_nolayer = 0;
+	PS2GsDrawScroll(&s[0]);
+	nPS2GsCurZFlags = 0;
+	return 1;
 }
 
 void deco16_draw_layer_by_line(INT32 draw_start, INT32 draw_end, INT32 tmap, UINT16 *dest, INT32 flags)
@@ -357,6 +581,8 @@ void deco16_draw_layer_by_line(INT32 draw_start, INT32 draw_end, INT32 tmap, UIN
 	INT32 smask	= size - 1;
 
 	INT32 tmask_none = 1;	/* PS2: capa sin ningun color transparente */
+	if (bpp != 4 || deco16_captaven) { if (nPS2GsGen) PS2GsGenUnsupported(); if (PS2GsGenOn()) return; }
+	if (PS2GsGenOn()) { Deco16GsLayer(draw_start, draw_end, tmap, select, size, priority, tmask); return; }
 	for (INT32 i = 0; i < (1 << bpp); i++) if (tmask[i]) { tmask_none = 0; break; }
 
 	/* PS2: divisiones por potencias de 2 cambiadas por desplazamientos (el MIPS divide muy lento) */
@@ -421,7 +647,9 @@ void deco16_draw_layer_by_line(INT32 draw_start, INT32 draw_end, INT32 tmap, UIN
 				INT32 sy = yy & smask;
 				if (flipy) sy ^= smask;
 
-				UINT8 *src = gfx + (code * size * size) + (sy * size);
+				UINT8 *src, row[16];
+				if ((deco16_packed_layers >> select) & 1) { d16_unpack(gfx + ((code * size * size) + (sy * size)) / 2, row, size); src = row; }	// PS2
+				else src = gfx + (code * size * size) + (sy * size);
 
 				if (flipx) flipx = smask;
 
@@ -518,6 +746,13 @@ void deco16_create_transtable(INT32 select, INT32 trans)
 
 	memset (deco16_graphics_transtab[select], 1, entries);
 
+	if ((deco16_packed_layers >> select) & 1) {		// PS2
+		const INT32 b = size * size / 2;
+		for (INT32 i = 0; i < deco16_graphics_size[select] / (size * size); i++)
+			for (INT32 j = 0; j < b; j++) if (deco16_graphics[select][i * b + j]) { deco16_graphics_transtab[select][i] = 0; break; }
+		return;
+	}
+
 	for (INT32 i = 0; i < deco16_graphics_size[select]; i+=size*size)
 	{
 		for (INT32 j = 0; j < size*size; j++)
@@ -560,8 +795,23 @@ void deco16_set_graphics(UINT8 *gfx0, INT32 len0, UINT8 *gfx1, INT32 len1, UINT8
 	deco16_create_transtable(2, 0);
 }
 
+// registra los graficos del chip y los de los sprites para que pinte el GS
+void deco16GsInit(INT32 ncolours, UINT8 *spr0, INT32 len0, UINT8 *spr1, INT32 len1)
+{
+	if (PS2GsGenInit(8192, ncolours)) return;
+	for (INT32 i = 0; i < 3; i++) if (deco16_graphics[i]) {
+		INT32 sz = i ? 16 : 8;
+		if ((deco16_packed_layers >> i) & 1) PS2GsSetPackedBank(i, deco16_graphics[i], sz, deco16_graphics_mask[i] + 1);
+		else PS2GsSetBank(i, deco16_graphics[i], sz, sz, deco16_graphics_mask[i] + 1);
+	}
+	// len: en pixeles, aunque esten empaquetados
+	if (spr0) { if (spr0 == deco16_packed_spr[0]) PS2GsSetPackedBank(3, spr0, 16, len0 / 256); else PS2GsSetBank(3, spr0, 16, 16, len0 / 256); }
+	if (spr1) { if (spr1 == deco16_packed_spr[1]) PS2GsSetPackedBank(4, spr1, 16, len1 / 256); else PS2GsSetBank(4, spr1, 16, 16, len1 / 256); }
+}
+
 void deco16_clear_prio_map()
 {
+	if (PS2GsGenOn()) { PS2GsRunEnd(); d16gs_nolayer = 1; return; }
 	memset(deco16_prio_map, 0, 512 * 256);
 	memset(deco16_sprite_prio_map, 0, 512 * 256);
 }
@@ -574,6 +824,7 @@ void deco16_set_scroll_offs(INT32 tmap, INT32 size, INT32 offsetx, INT32 offsety
 
 void deco16Init(INT32 no_pf34, INT32 split, INT32 full_width)
 {
+	deco16_palcopy_of = NULL;
 	set_transmask(0, 0x0001, 0xffff);
 	set_transmask(1, 0x0001, 0xffff);
 	set_transmask(2, 0x0001, 0xffff);
@@ -683,6 +934,7 @@ void deco16Reset()
 
 void deco16Exit()
 {
+	deco16_set_packed(0, NULL, NULL);
 	BurnFree (deco16_prio_map);
 
 	BurnFree (deco16_sprite_prio_map);

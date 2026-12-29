@@ -2,6 +2,7 @@
 // Based on MAME driver by Bryan McPhail
 
 #include "tiles_generic.h"
+#include "ps2_gslist.h"
 #include "arm_intf.h"
 #include "msm6295.h"
 #include "ymz280b.h"
@@ -120,7 +121,7 @@ static UINT32 hvysmsh_read_long(UINT32 address)
 	switch (address)
 	{
 		case 0x120000:
-			return (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
+			return SEK_STABLE_READ(), ((DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0));
 
 		case 0x140000:
 			return MSM6295Read(0);
@@ -155,7 +156,7 @@ static UINT8 hvysmsh_read_byte(UINT32 address)
 	switch (address)
 	{
 		case 0x120000: {
-			UINT32 ret = (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
+			SEK_STABLE_READ(); UINT32 ret = (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
 			return ret >> ((address & 3) * 8);
 		}
 
@@ -271,7 +272,7 @@ static UINT32 wcvol95_read_long(UINT32 address)
 	switch (address)
 	{
 		case 0x140000:
-			return (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
+			return SEK_STABLE_READ(), ((DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0));
 
 		case 0x1a0000:
 		case 0x1a0004:
@@ -295,7 +296,7 @@ static UINT8 wcvol95_read_byte(UINT32 address)
 	switch (address)
 	{
 		case 0x140000: {
-			UINT32 ret = (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
+			SEK_STABLE_READ(); UINT32 ret = (DrvInputs[0] & ~0x01100000) | (deco16_vblank ? 0x00100000 : 0) | (EEPROMRead() ? 0x01000000 : 0);
 			return ret >> ((address & 3) * 8);
 		}
 
@@ -401,9 +402,10 @@ static INT32 MemIndex()
 
 	DrvArmROM		= Next; Next += 0x0100000;
 
-	DrvGfxROM0		= Next; Next += 0x0400000;
-	DrvGfxROM1		= Next; Next += 0x0400000;
-	DrvGfxROM2		= Next; Next += 0x0800000;
+	// PS2: graficos empaquetados a 4 bits por pixel
+	DrvGfxROM0		= Next; Next += 0x0200000;
+	DrvGfxROM1		= Next; Next += 0x0200000;
+	DrvGfxROM2		= Next; Next += 0x0400000;
 
 	MSM6295ROM		= Next;
 	DrvSndROM0		= Next; Next += 0x0080000;
@@ -439,6 +441,18 @@ static void descramble_sound(UINT8 *rom, INT32 len)
 	BurnFree (buf);
 }
 
+static INT32 tiles_decode(INT32 len)
+{
+	UINT8 *raw = (UINT8*)BurnMalloc(len);
+	if (raw == NULL) return 1;
+	deco56_decrypt_gfx(DrvGfxROM1, len);
+	memcpy (raw, DrvGfxROM1, len);
+	deco16_tile_decode_packed(raw, DrvGfxROM0, len, 1);
+	deco16_tile_decode_packed(raw, DrvGfxROM1, len, 0);
+	BurnFree (raw);
+	return 0;
+}
+
 static INT32 HvysmshInit()
 {
 	MemIndex();
@@ -465,10 +479,8 @@ static INT32 HvysmshInit()
 		if (BurnLoadRom(DrvSndROM1 + 0x000000,     6, 1)) return 1;
 
 		deco156_decrypt(DrvArmROM, 0x100000);
-		deco56_decrypt_gfx(DrvGfxROM1, 0x200000);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM0, 0x200000, 1);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM1, 0x200000, 0);
-		deco16_sprite_decode(DrvGfxROM2, 0x400000);
+		if (tiles_decode(0x200000)) return 1;
+		deco16_sprite_decode_packed(DrvGfxROM2, 0x400000);
 		descramble_sound(DrvSndROM1, 0x200000);
 	}
 
@@ -484,11 +496,12 @@ static INT32 HvysmshInit()
 	ArmClose();
 
 	deco16Init(1, 0, 1);
+	deco16_set_packed(3, DrvGfxROM2, NULL);
 	deco16_set_bank_callback(0, bank_callback);
 	deco16_set_bank_callback(1, bank_callback);
 	deco16_set_color_base(0, 0x000);
 	deco16_set_color_base(1, 0x100);
-	deco16_set_graphics(DrvGfxROM0, 0x400000, DrvGfxROM1, 0x400000, DrvGfxROM1, 0x100);
+	deco16_set_graphics(DrvGfxROM0, 0x400000, DrvGfxROM1, 0x400000, NULL, 0);
 	deco16_set_global_offsets(0, 8);
 
 	MSM6295Init(0, (28000000 / 28) / MSM6295_PIN7_HIGH, 0);
@@ -499,6 +512,7 @@ static INT32 HvysmshInit()
 	palette_update = palette_update_hvysmsh;
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, 0x800000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -525,11 +539,9 @@ static INT32 Wcvol95Init()
 		if (BurnLoadRom(DrvSndROM1 + 0x000000,     5, 1)) return 1;
 
 		deco156_decrypt(DrvArmROM, 0x100000);
-		deco56_decrypt_gfx(DrvGfxROM1, 0x080000);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM0, 0x080000, 1);
-		deco16_tile_decode(DrvGfxROM1, DrvGfxROM1, 0x080000, 0);
-		deco16_sprite_decode(DrvGfxROM2, 0x200000);
-		memcpy (DrvGfxROM2 + 0x400000, DrvGfxROM2, 0x400000);
+		if (tiles_decode(0x080000)) return 1;
+		deco16_sprite_decode_packed(DrvGfxROM2, 0x200000);
+		memcpy (DrvGfxROM2 + 0x200000, DrvGfxROM2, 0x200000);
 		descramble_sound(DrvSndROM1, 0x200000);
 	}
 
@@ -544,11 +556,12 @@ static INT32 Wcvol95Init()
 	ArmClose();
 
 	deco16Init(1, 0, 1);
+	deco16_set_packed(3, DrvGfxROM2, NULL);
 	deco16_set_bank_callback(0, bank_callback);
 	deco16_set_bank_callback(1, bank_callback);
 	deco16_set_color_base(0, 0x000);
 	deco16_set_color_base(1, 0x100);
-	deco16_set_graphics(DrvGfxROM0, 0x100000, DrvGfxROM1, 0x100000, DrvGfxROM1, 0x100);
+	deco16_set_graphics(DrvGfxROM0, 0x100000, DrvGfxROM1, 0x100000, NULL, 0);
 	deco16_set_global_offsets(0, 8);
 
 	has_ymz = 1;
@@ -561,6 +574,7 @@ static INT32 Wcvol95Init()
 	palette_update = palette_update_wcvol95;
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, 0x800000, NULL, 0);	// 0x8000 casillas (el juego trae la mitad, repetidas)
 
 	DrvDoReset();
 
@@ -668,6 +682,7 @@ static void draw_sprites(UINT16 *dest, UINT8 *spriteram, UINT8 *gfx, INT32 colof
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 	palette_update();
 
 	BurnTransferClear();

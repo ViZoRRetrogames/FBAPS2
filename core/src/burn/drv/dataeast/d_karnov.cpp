@@ -2,6 +2,7 @@
 // Based on MAME driver by Bryan McPhail
 
 #include "tiles_generic.h"
+#include "ps2_gslist.h"
 #include "m68000_intf.h"
 #include "m6502_intf.h"
 #include "burn_ym2203.h"
@@ -587,6 +588,8 @@ static void karnov_control_w(INT32 offset, INT32 data)
 
 static UINT16 karnov_control_r(INT32 offset)
 {
+	SEK_STABLE_READ();	// PS2: mandos, interruptores y vblank no cambian dentro de un trozo
+
 	switch (offset<<1)
 	{
 		case 0:
@@ -913,6 +916,11 @@ static INT32 DrvInit()
 
 	GenericTilesInit();
 
+	PS2GsGenInit(4096, 0x300);		// PS2: lo pinta el chip grafico
+	PS2GsSetBank(0, DrvGfxROM0,  8,  8, 0x0800);
+	PS2GsSetBank(1, DrvGfxROM1, 16, 16, 0x0800);
+	PS2GsSetBank(2, DrvGfxROM2, 16, 16, 0x1000);
+
 	DrvDoReset();
 
 	return 0;
@@ -1085,6 +1093,8 @@ static INT32 DrvDraw()
 		DrvRecalc = 0;
 	}
 
+	PS2GsGenBegin();
+
 	draw_bg_layer();
 	draw_sprites();
 	draw_txt_layer(microcontroller_id == WNDRPLNT);
@@ -1145,8 +1155,10 @@ static INT32 DrvFrame()
 
 	vblank = 0x80;
 
+	const INT32 nStep = (nInterleave + nPS2InterleaveMax - 1) / nPS2InterleaveMax;	// PS2: varias lineas de golpe
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
+		if (i != 239 && i != 240 && i != nInterleave - 1 && (i + 1) % nStep) continue;
 		if (i == 240) {
 			vblank = 0x00;
 			DrvInterrupt();

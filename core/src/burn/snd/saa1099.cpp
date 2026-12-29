@@ -342,8 +342,8 @@ void saa1099Reset(INT32 chip)
 
 	double sample_rate = saa->sample_rate;
 	INT32 bAdd = saa->bAdd;
-	double gain0 = saa->gain[BURN_SND_SAA1099_ROUTE_1];
-	double gain1 = saa->gain[BURN_SND_SAA1099_ROUTE_2];
+	float gain0 = saa->gain[BURN_SND_SAA1099_ROUTE_1];
+	float gain1 = saa->gain[BURN_SND_SAA1099_ROUTE_2];
 	INT32 dir0 = saa->output_dir[BURN_SND_SAA1099_ROUTE_1];
 	INT32 dir1 = saa->output_dir[BURN_SND_SAA1099_ROUTE_2];
 

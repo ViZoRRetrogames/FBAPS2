@@ -2,6 +2,7 @@
 // Based on MAME driver by 
 
 #include "tiles_generic.h"
+#include "ps2_gslist.h"
 #include "arm_intf.h"
 #include "msm6295.h"
 #include "eeprom.h"
@@ -233,7 +234,7 @@ static UINT32 simpl156_read_long(UINT32 address)
 	}
 
 	if (address == 0x200000) {
-		return 0xffff0000 | (EEPROMRead() << 8) | DrvInputs[0] | deco16_vblank; // party time needs proper vblank
+		return SEK_STABLE_READ(), (0xffff0000 | (EEPROMRead() << 8) | DrvInputs[0] | deco16_vblank); // party time needs proper vblank
 	}
 
 	if (address == map_offsets[1]) {
@@ -306,9 +307,10 @@ static INT32 MemIndex()
 
 	DrvArmROM		= Next; Next += 0x0080000;
 
-	DrvGfxROM0		= Next; Next += 0x0400000;
-	DrvGfxROM1		= Next; Next += 0x0400000;
-	DrvGfxROM2		= Next; Next += 0x1000000;
+	// PS2: graficos empaquetados a 4 bits por pixel
+	DrvGfxROM0		= Next; Next += 0x0200000;
+	DrvGfxROM1		= Next; Next += 0x0200000;
+	DrvGfxROM2		= Next; Next += 0x0800000;
 
 	MSM6295ROM		= Next; 
 	DrvSndROM0		= Next; Next += 0x0180000;
@@ -370,10 +372,16 @@ static INT32 CommonInit(INT32 (*pRomLoad)(INT32 *, INT32 *), void (*pMap)(), INT
 
 		deco56_decrypt_gfx(DrvGfxROM0, gfx0len);
 
-		deco16_tile_decode(DrvGfxROM0, DrvGfxROM1, gfx0len, 0);
-		deco16_tile_decode(DrvGfxROM0, DrvGfxROM0, gfx0len, 1);
+		{
+			UINT8 *raw = (UINT8*)BurnMalloc(gfx0len);
+			if (raw == NULL) return 1;
+			memcpy (raw, DrvGfxROM0, gfx0len);
+			deco16_tile_decode_packed(raw, DrvGfxROM1, gfx0len, 0);
+			deco16_tile_decode_packed(raw, DrvGfxROM0, gfx0len, 1);
+			BurnFree (raw);
+		}
 
-		deco16_sprite_decode(DrvGfxROM2, gfx1len);
+		deco16_sprite_decode_packed(DrvGfxROM2, gfx1len);
 
 		decode_samples();
 	}
@@ -392,12 +400,14 @@ static INT32 CommonInit(INT32 (*pRomLoad)(INT32 *, INT32 *), void (*pMap)(), INT
 	MSM6295SetRoute(1, 0.20, BURN_SND_ROUTE_BOTH);
 
 	deco16Init(1, 0, 1);
+	deco16_set_packed(3, DrvGfxROM2, NULL);
 	deco16_set_bank_callback(0, simpl156_bank_callback);
 	deco16_set_bank_callback(1, simpl156_bank_callback);
 	deco16_set_graphics(DrvGfxROM0, gfx0len*2, DrvGfxROM1, gfx0len*2, NULL, 0);
 	deco16_set_global_offsets(0, 8);
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, gfx1len * 2, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -509,14 +519,13 @@ static void draw_sprites()
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 	simpl156_palette_recalc();
 
 	deco16_pf12_update();
 	deco16_clear_prio_map();
 
-	for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
-		pTransDraw[i] = 0x100;
-	}
+	BurnTransferClear(0x100);
 
 	deco16_draw_layer(1, pTransDraw, 2);
 	deco16_draw_layer(0, pTransDraw, 4);

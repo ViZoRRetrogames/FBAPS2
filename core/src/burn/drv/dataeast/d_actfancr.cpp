@@ -265,7 +265,7 @@ static UINT8 actfan_main_read(UINT32 address)
 
 		case 0x140000:
 		case 0x140001:
-			return (DrvInputs[2] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0x7f) | vblank);
 	}
 
 	return 0;

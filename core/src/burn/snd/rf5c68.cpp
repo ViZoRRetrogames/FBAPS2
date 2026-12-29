@@ -43,32 +43,35 @@ void RF5C68PCMUpdate(INT16* pSoundBuf, INT32 length)
 	if (!DebugSnd_RF5C68Initted) bprintf(PRINT_ERROR, _T("RF5C68PCMUpdate called without init\n"));
 #endif
 
-	if (!chip->enable) return;
-	
+	if (!chip->enable) {
+		// PS2: apagado es silencio; sin esto quedaba el sonido anterior y el otro chip sumaba encima
+		memset(pSoundBuf, 0, length * 2 * sizeof(INT16));
+		return;
+	}
+
 	INT32 i, j;
-	
+
 	memset(left, 0, length * sizeof(INT32));
 	memset(right, 0, length * sizeof(INT32));
-	
+
 	for (i = 0; i < NUM_CHANNELS; i++) {
 		pcm_channel *chan = &chip->chan[i];
-		
+
 		if (chan->enable) {
-			INT32 lv = (chan->pan & 0xf) * chan->env;
-			INT32 rv = ((chan->pan >> 4) & 0xf) * chan->env;
-		
+			const INT32 lv = (chan->pan & 0xf) * chan->env, rv = ((chan->pan >> 4) & 0xf) * chan->env;
+			const UINT8 *data = chip->data;
+			const UINT32 step = (chan->step * nUpdateStep) >> 15, loop = chan->loopst << 11;
+			UINT32 addr = chan->addr;
+
 			for (j = 0; j < length; j++) {
-				INT32 sample;
-				
-				sample = chip->data[(chan->addr >> 11) & 0xffff];
+				INT32 sample = data[(addr >> 11) & 0xffff];
 				if (sample == 0xff) {
-					chan->addr = chan->loopst << 11;
-					sample = chip->data[(chan->addr >> 11) & 0xffff];
+					addr = loop;
+					sample = data[(addr >> 11) & 0xffff];
 					if (sample == 0xff) break;
 				}
-				
-				chan->addr += (chan->step * nUpdateStep) >> 15;
-				
+				addr += step;
+
 				if (sample & 0x80) {
 					sample &= 0x7f;
 					left[j] += (sample * lv) >> 5;
@@ -78,38 +81,27 @@ void RF5C68PCMUpdate(INT16* pSoundBuf, INT32 length)
 					right[j] -= (sample * rv) >> 5;
 				}
 			}
+			chan->addr = addr;
 		}
 	}
-	
-	for (i = 0; i < length; i++) {
-		INT32 nLeftSample = 0;
-		INT32 nRightSample = 0;
-		
-		left[i] = BURN_SND_CLIP(left[i]);
-		left[i] = left[i] & ~0x3f;
-		right[i] = BURN_SND_CLIP(right[i]);
-		right[i] = right[i] & ~0x3f;
 
-		if ((chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_1] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)(left[i] * chip->volume[BURN_SND_RF5C68PCM_ROUTE_1]);
+	const float v0 = chip->volume[BURN_SND_RF5C68PCM_ROUTE_1], v1 = chip->volume[BURN_SND_RF5C68PCM_ROUTE_2];
+	const INT32 d0 = chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_1], d1 = chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_2];
+	const INT32 plain = (v0 == 1.0f && v1 == 1.0f && (d0 & BURN_SND_ROUTE_BOTH) == BURN_SND_ROUTE_LEFT && (d1 & BURN_SND_ROUTE_BOTH) == BURN_SND_ROUTE_RIGHT);
+
+	for (i = 0; i < length; i++, pSoundBuf += 2) {
+		INT32 l = left[i], r = right[i];
+		l = BURN_SND_CLIP(l); l &= ~0x3f;
+		r = BURN_SND_CLIP(r); r &= ~0x3f;
+
+		if (!plain) {
+			const INT32 a = (INT32)(l * v0), b = (INT32)(r * v1);
+			l = ((d0 & BURN_SND_ROUTE_LEFT) ? a : 0) + ((d1 & BURN_SND_ROUTE_LEFT) ? b : 0);
+			r = ((d0 & BURN_SND_ROUTE_RIGHT) ? a : 0) + ((d1 & BURN_SND_ROUTE_RIGHT) ? b : 0);
+			l = BURN_SND_CLIP(l); r = BURN_SND_CLIP(r);
 		}
-		if ((chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_1] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)(left[i] * chip->volume[BURN_SND_RF5C68PCM_ROUTE_1]);
-		}
-		
-		if ((chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_2] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)(right[i] * chip->volume[BURN_SND_RF5C68PCM_ROUTE_2]);
-		}
-		if ((chip->output_dir[BURN_SND_RF5C68PCM_ROUTE_2] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)(right[i] * chip->volume[BURN_SND_RF5C68PCM_ROUTE_2]);
-		}
-		
-		nLeftSample = BURN_SND_CLIP(nLeftSample);
-		nRightSample = BURN_SND_CLIP(nRightSample);
-		
-		pSoundBuf[0] = nLeftSample;
-		pSoundBuf[1] = nRightSample;
-		pSoundBuf += 2;
+		pSoundBuf[0] = l;
+		pSoundBuf[1] = r;
 	}
 }
 

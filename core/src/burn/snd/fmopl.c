@@ -529,13 +529,13 @@ static const UINT8 mul_tab[16]= {
 *	TL_RES_LEN - sinus resolution (X axis)
 */
 #define TL_TAB_LEN (12*2*TL_RES_LEN)
-static signed int tl_tab[TL_TAB_LEN];
+static INT16 tl_tab[TL_TAB_LEN];	/* PS2: 16 bits, para que quepa mejor en la cache */
 
 #define ENV_QUIET		(TL_TAB_LEN>>4)
 
 /* sin waveform table in 'decibel' scale */
 /* four waveforms on OPL2 type chips */
-static unsigned int sin_tab[SIN_LEN * 4];
+static UINT16 sin_tab[SIN_LEN * 4];
 
 
 /* LFO Amplitude Modulation table (verified on real YM3812)
@@ -944,6 +944,119 @@ INLINE void OPL_CALC_CH( FM_OPL *OPL, OPL_CH *CH )
 	if( env < ENV_QUIET )
 		OPL->output[0] += op_calc(SLOT->Cnt, env, OPL->phase_modulation, SLOT->wavetable);
 }
+
+/* PS2: parte FM sin ritmo, canal por canal en vez de muestra a muestra. Un canal con
+   los dos operadores apagados y sin realimentacion pendiente no suena ni cambia nada
+   (al volver a pulsar la nota su fase empieza de cero), asi que se salta entero.
+   El resultado es identico, bit a bit, al del bucle original. */
+#define PS2OPL_CHUNK 256
+INLINE void ps2opl_eg(OPL_SLOT *op, UINT32 cnt)
+{
+	switch (op->state)
+	{
+	case EG_ATT:
+		if (!(cnt & ((1<<op->eg_sh_ar)-1)))
+		{
+			op->volume += (~op->volume * (eg_inc[op->eg_sel_ar + ((cnt>>op->eg_sh_ar)&7)])) >> 3;
+			if (op->volume <= MIN_ATT_INDEX) { op->volume = MIN_ATT_INDEX; op->state = EG_DEC; }
+		}
+		break;
+	case EG_DEC:
+		if (!(cnt & ((1<<op->eg_sh_dr)-1)))
+		{
+			op->volume += eg_inc[op->eg_sel_dr + ((cnt>>op->eg_sh_dr)&7)];
+			if (op->volume >= op->sl) op->state = EG_SUS;
+		}
+		break;
+	case EG_SUS:
+		if (!op->eg_type && !(cnt & ((1<<op->eg_sh_rr)-1)))
+		{
+			op->volume += eg_inc[op->eg_sel_rr + ((cnt>>op->eg_sh_rr)&7)];
+			if (op->volume >= MAX_ATT_INDEX) op->volume = MAX_ATT_INDEX;
+		}
+		break;
+	case EG_REL:
+		if (!(cnt & ((1<<op->eg_sh_rr)-1)))
+		{
+			op->volume += eg_inc[op->eg_sel_rr + ((cnt>>op->eg_sh_rr)&7)];
+			if (op->volume >= MAX_ATT_INDEX) { op->volume = MAX_ATT_INDEX; op->state = EG_OFF; }
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+INLINE UINT32 ps2opl_step(FM_OPL *OPL, OPL_CH *CH, OPL_SLOT *op, INT32 pm)
+{
+	unsigned int block_fnum = CH->block_fnum;
+	signed int o = lfo_pm_table[pm + 16*((block_fnum&0x0380) >> 7)];
+	if (!o) return op->Incr;
+	block_fnum += o;
+	return (OPL->fn_tab[block_fnum&0x03ff] >> (7-((UINT8)((block_fnum&0x1c00) >> 10)))) * op->mul;
+}
+
+static void ps2opl_fm(FM_OPL *OPL, OPLSAMPLE *buf, int length)
+{
+	static INT32 mix[PS2OPL_CHUNK];
+	static UINT8 am[PS2OPL_CHUNK], pm[PS2OPL_CHUNK], tk[PS2OPL_CHUNK];
+
+	while (length > 0)
+	{
+		int n = (length > PS2OPL_CHUNK) ? PS2OPL_CHUNK : length, i, c;
+		const UINT32 cnt0 = OPL->eg_cnt;
+
+		for (i = 0; i < n; i++)
+		{
+			int t = 0;
+			advance_lfo(OPL);
+			am[i] = OPL->LFO_AM; pm[i] = OPL->LFO_PM; mix[i] = 0;
+			OPL->eg_timer += OPL->eg_timer_add;
+			while (OPL->eg_timer >= OPL->eg_timer_overflow) { OPL->eg_timer -= OPL->eg_timer_overflow; t++; }
+			tk[i] = t; OPL->eg_cnt += t;
+			OPL->noise_p += OPL->noise_f;
+			t = OPL->noise_p >> FREQ_SH;
+			OPL->noise_p &= FREQ_MASK;
+			while (t--) { if (OPL->noise_rng & 1) OPL->noise_rng ^= 0x800302; OPL->noise_rng >>= 1; }
+		}
+
+		for (c = 0; c < 9; c++)
+		{
+			OPL_CH *CH = &OPL->P_CH[c];
+			OPL_SLOT *s1 = &CH->SLOT[SLOT1], *s2 = &CH->SLOT[SLOT2];
+			if (s1->state == EG_OFF && s2->state == EG_OFF && s1->volume >= MAX_ATT_INDEX && s2->volume >= MAX_ATT_INDEX && !(s1->op1_out[0] | s1->op1_out[1])) continue;
+
+			const int direct = (s1->connect1 == &OPL->output[0]);
+			const int vib1 = s1->vib, vib2 = s2->vib;
+			const UINT32 w1 = s1->wavetable, w2 = s2->wavetable, tl1 = s1->TLL, tl2 = s2->TLL, am1 = s1->AMmask, am2 = s2->AMmask;
+			UINT32 p1 = s1->Cnt, p2 = s2->Cnt, cnt = cnt0;
+			INT32 o0 = s1->op1_out[0], o1 = s1->op1_out[1];
+
+			for (i = 0; i < n; i++)
+			{
+				INT32 out = o0 + o1, pmod = 0, s = 0;
+				unsigned int env = tl1 + (UINT32)s1->volume + (am[i] & am1);
+				o0 = o1;
+				if (direct) s = o0; else pmod = o0;
+				o1 = 0;
+				if (env < ENV_QUIET) o1 = op_calc1(p1, env, s1->FB ? (out << s1->FB) : 0, w1);
+				env = tl2 + (UINT32)s2->volume + (am[i] & am2);
+				if (env < ENV_QUIET) s += op_calc(p2, env, pmod, w2);
+				mix[i] += s;
+
+				{ int t; for (t = tk[i]; t > 0; t--) { cnt++; ps2opl_eg(s1, cnt); ps2opl_eg(s2, cnt); } }
+				p1 += vib1 ? ps2opl_step(OPL, CH, s1, pm[i]) : s1->Incr;
+				p2 += vib2 ? ps2opl_step(OPL, CH, s2, pm[i]) : s2->Incr;
+			}
+			s1->Cnt = p1; s2->Cnt = p2;
+			s1->op1_out[0] = o0; s1->op1_out[1] = o1;
+		}
+
+		for (i = 0; i < n; i++) { int lt = mix[i] >> FINAL_SH; buf[i] = limit(lt, MAXOUT, MINOUT); }
+		buf += n; length -= n;
+	}
+}
+
 
 /*
 	operators used in the rhythm sounds generation process:
@@ -1932,6 +2045,7 @@ static unsigned char OPLRead(FM_OPL *OPL,int a)
 		#endif
 
 		/* OPL and OPL2 */
+		{ extern int ps2_hwread_stable; ps2_hwread_stable = 1; }	/* PS2: ver FM_STATUS_FLAG */
 		return OPL->status & (OPL->statusmask|0x80);
 	}
 
@@ -2121,6 +2235,7 @@ void YM3812UpdateOne(int which, INT16 *buffer, int length)
 		SLOT8_1 = &OPL->P_CH[8].SLOT[SLOT1];
 		SLOT8_2 = &OPL->P_CH[8].SLOT[SLOT2];
 	}
+	if (!rhythm) { ps2opl_fm(OPL, buf, length); return; }	/* PS2 */
 	for( i=0; i < length ; i++ )
 	{
 		int lt;
@@ -2272,6 +2387,7 @@ void YM3526UpdateOne(int which, INT16 *buffer, int length)
 		SLOT8_1 = &OPL->P_CH[8].SLOT[SLOT1];
 		SLOT8_2 = &OPL->P_CH[8].SLOT[SLOT2];
 	}
+	if (!rhythm) { ps2opl_fm(OPL, buf, length); return; }	/* PS2 */
 	for( i=0; i < length ; i++ )
 	{
 		int lt;

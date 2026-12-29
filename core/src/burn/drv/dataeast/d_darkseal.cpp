@@ -2,6 +2,7 @@
 // Based on MAME driver by Bryan McPhail
 
 #include "tiles_generic.h"
+#include "ps2_gslist.h"
 #include "m68000_intf.h"
 #include "h6280_intf.h"
 #include "bitswap.h"
@@ -210,7 +211,7 @@ static UINT8 __fastcall darkseal_read_byte(UINT32 address)
 				return 0xff;
 
 			case 5:
-				return (DrvInputs[1] ^ vblank) & 0xff;
+				return SEK_STABLE_READ(), ((DrvInputs[1] ^ vblank) & 0xff);
 		}
 
 		return 0xff;
@@ -231,7 +232,7 @@ static UINT16 __fastcall darkseal_read_word(UINT32 address)
 				return DrvInputs[0];
 
 			case 4:
-				return DrvInputs[1] ^ vblank;
+				return SEK_STABLE_READ(), (DrvInputs[1] ^ vblank);
 		}
 
 		return 0xffff;
@@ -397,6 +398,12 @@ static INT32 DrvInit()
 
 	GenericTilesInit();
 
+	PS2GsGenInit(4096, 0x800);		// PS2: lo pinta el chip grafico
+	PS2GsSetBank(0, DrvGfxROM0,  8,  8, 0x1000);
+	PS2GsSetBank(1, DrvGfxROM1, 16, 16, 0x1000);
+	PS2GsSetBank(2, DrvGfxROM2, 16, 16, 0x1000);
+	PS2GsSetBank(3, DrvGfxROM3, 16, 16, 0x2000);
+
 	DrvDoReset();
 
 	return 0;
@@ -547,11 +554,29 @@ static void draw_pf23_layer_no_rowscroll(UINT8 *ram, UINT8 *gfx_base, INT32 colo
 	}
 }
 
+static INT32 darkseal_gs_tile(INT32 col, INT32 row, PS2GsCell *c)
+{
+	const INT32 d = BURN_ENDIAN_SWAP_INT16(((UINT16*)DrvPf3RAM)[(col & 0x1f) + ((row & 0x1f) << 5) + ((col & 0x20) << 5) + ((row & 0x20) << 6)]);
+	c->code = d & 0xfff; c->pal = 0x40 + (d >> 12); c->flags = PS2GS_VAR_OPAQUE; c->bank = 2; c->a = 0;
+	return 1;
+}
+
 static void draw_pf23_layer_rowscroll(INT32 scroll_x, INT32 scroll_y)
 {
 	UINT16 *vram = (UINT16*)DrvPf3RAM;
 	UINT16 *rows = (UINT16*)DrvPf34RowRAM;
 	UINT16 *dest;
+
+	if (PS2GsGenOn()) {		// PS2: lo mismo, con el chip grafico
+		static INT16 linex[256];
+		PS2GsScroll s;
+		memset(&s, 0, sizeof(s));
+		for (INT32 y = 8; y < 248; y++) linex[y - 8] = (scroll_x + (BURN_ENDIAN_SWAP_INT16(rows[0x40+(y/2)]) & 0x3ff)) & 0x3ff;
+		s.tile = darkseal_gs_tile; s.size_sh = 4; s.wmask = s.hmask = 0x3ff;
+		s.linex = linex; s.y = scroll_y + 8; s.bottom = nScreenHeight;
+		PS2GsDrawScroll(&s);
+		return;
+	}
 
 	for (INT32 y = 8; y < 248; y++)
 	{
@@ -592,6 +617,8 @@ static INT32 DrvDraw()
 	UINT16 *ctrl1 = (UINT16*)DrvPfCtrlRAM1;
 
 	INT32 flipscreen = ~BURN_ENDIAN_SWAP_INT16(ctrl0[0]) & 0x80;
+
+	if (!flipscreen) PS2GsGenBegin();
 
 	if (ctrl0[6] & 0x4000) {
 		draw_pf23_layer_rowscroll(BURN_ENDIAN_SWAP_INT16(ctrl0[3]) & 0x3ff, BURN_ENDIAN_SWAP_INT16(ctrl0[4]) & 0x3ff);
@@ -648,14 +675,15 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		if (i != 7 && i != 206 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 		BurnTimerUpdate((i + 1) * nCyclesTotal[1] / nInterleave);
 
 		if (i ==   7) vblank = 0;
 		if (i == 206) vblank = 8;
 
-		if (pBurnSoundOut && i&1) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 2);
+		if (pBurnSoundOut) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

@@ -1101,7 +1101,7 @@ static UINT8 ghostb_main_read(UINT16 address)
 			return DrvInputs[2];
 
 		case 0x3803:
-			return (DrvDips[0] & 0xf0) | (DrvInputs[3] & 0x07) | vblank;
+			return SEK_STABLE_READ(), ((DrvDips[0] & 0xf0) | (DrvInputs[3] & 0x07) | vblank);
 
 		case 0x3820:
 			return DrvDips[1];
@@ -1700,6 +1700,7 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
+		if (!realMCU && i != 7 && i != 8 && i != 253 && i != 254 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
 		if (i == 8) vblank = 0;
 		if (i == 254) {
 			vblank = 8;
@@ -2129,7 +2130,7 @@ static UINT8 cobra_main_read(UINT16 address)
 			return DrvDips[1];
 
 		case 0x3a00:
-			return (DrvInputs[2] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0x7f) | vblank);
 	}
 
 	return 0;
@@ -2870,7 +2871,7 @@ static UINT8 srdarwin_main_read(UINT16 address)
 			return DrvInputs[0];
 
 		case 0x3802:
-			return (DrvInputs[1] & ~0x40) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[1] & ~0x40) | vblank);
 
 		case 0x3803:
 			return DrvDips[1];
@@ -3426,7 +3427,7 @@ static UINT8 gondo_main_read(UINT16 address)
 //			return 0xff; // gondo_player_2_r
 
 		case 0x380e:
-			return (DrvInputs[3] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[3] & 0x7f) | vblank);
 
 		case 0x380f:
 			return DrvInputs[2];
@@ -3454,7 +3455,7 @@ static UINT8 garyoret_main_read(UINT16 address)
 			return DrvDips[1];
 
 		case 0x380a:
-			return (DrvInputs[1] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[1] & 0x7f) | vblank);
 
 		case 0x380b:
 			return DrvInputs[0];
@@ -3855,6 +3856,7 @@ static INT32 GondoFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
+		if (i != 6 && i != 7 && i != 269 && i != 270 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
 		if (i == 7) vblank = 0;
 
 		if (i == 270) {
@@ -4065,7 +4067,7 @@ static UINT8 oscar_main_read(UINT16 address)
 			return DrvInputs[1];
 
 		case 0x3c02:
-			return (DrvInputs[2] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0x7f) | vblank);
 
 		case 0x3c03:
 			return DrvDips[0];
@@ -4741,7 +4743,7 @@ static UINT8 lastmiss_main_read(UINT16 address)
 			return DrvInputs[1];
 
 		case 0x1802:
-			return (DrvInputs[2] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0x7f) | vblank);
 
 		case 0x1803:
 			return DrvDips[0];
@@ -5536,7 +5538,7 @@ static UINT8 csilver_main_read(UINT16 address)
 			return DrvInputs[0];
 
 		case 0x1803:
-			return (DrvInputs[2] & 0x7f) | vblank;
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0x7f) | vblank);
 
 		case 0x1804:
 			return DrvDips[1];

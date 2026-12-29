@@ -25,7 +25,7 @@
 /* 13.September 2000 PeT N2A03 jmp indirect */
 
 #include "burnint.h"
-#include "m6502.h"
+#include "../m6502_intf.h"
 
 #define M6502_INLINE
 
@@ -82,6 +82,44 @@ void DecoCpu7SetDecode(UINT8 (*write)(UINT16,UINT8))
 /***************************************************************
  * include the opcode macros, functions and tables
  ***************************************************************/
+/* PS2: lectura de instrucciones y memoria sin pasar por una funcion cuando es ROM o RAM */
+extern M6502Ext *pM6502Current;
+static inline UINT8 PS2_RdOp(UINT16 a)
+{
+	const M6502Ext *c = pM6502Current; const UINT32 m = a & c->AddressMask;
+	const UINT8 *pr = c->pMemMap[0x200 | (m >> 8)];
+	return pr ? c->opcode_reorder[pr[m & 0xff]] : M6502ReadOp(a);
+}
+static inline UINT8 PS2_RdMem(UINT16 a)
+{
+	const M6502Ext *c = pM6502Current; const UINT32 m = a & c->AddressMask;
+	const UINT8 *pr = c->pMemMap[m >> 8];
+	return pr ? pr[m & 0xff] : M6502ReadByte(a);
+}
+static inline UINT8 PS2_RdArg(UINT16 a)
+{
+	const M6502Ext *c = pM6502Current; const UINT32 m = a & c->AddressMask;
+	const UINT8 *pr = c->pMemMap[m >> 8];
+	return pr ? pr[m & 0xff] : M6502ReadOpArg(a);
+}
+
+/* PS2: espera activa generica (ver ../ps2_idle.h) */
+#include "../ps2_idle.h"
+static PS2IdleState ps2idle;
+static void ps2_idle_chk(void)
+{
+	struct { UINT32 sp; UINT8 a, x, y, p, irq, cli, nmi, line, so, hold, pad[2]; } st;
+	memset(&st, 0, sizeof(st));
+	st.sp = m6502.sp.d; st.a = m6502.a; st.x = m6502.x; st.y = m6502.y; st.p = m6502.p; st.irq = m6502.pending_irq;
+	st.cli = m6502.after_cli; st.nmi = m6502.nmi_state; st.line = m6502.irq_state; st.so = m6502.so_state; st.hold = m6502.hold_irq;
+	unsigned int period = PS2IdleTest(&ps2idle, m6502.pc.d, &st, sizeof(st), (unsigned int)-m6502_ICount);
+	if (period && !m6502.pending_irq && !m6502.after_cli) {
+		int skip = PS2IdleSkip(m6502_ICount, period);
+		m6502_ICount -= skip; ps2cpu_idle_cycles += skip;
+	}
+}
+#define PS2_IDLE_CHK() if (ps2cpu_idle_on && m6502.pc.d <= m6502.ppc.d && !PS2IdleQuickMiss(&ps2idle, m6502.pc.d)) ps2_idle_chk();
+
 #include "t6502.c"
 
 #if (HAS_M6510)
@@ -253,6 +291,7 @@ int m6502_execute(int cycles)
 {
 	segmentcycles = cycles;
 	m6502_ICount = cycles;
+	PS2IdleEnter(&ps2idle);
 
 	change_pc(PCD);
 
@@ -313,6 +352,7 @@ int decocpu7_execute(int cycles)
 {
 	segmentcycles = cycles;
 	m6502_ICount = cycles;
+	PS2IdleEnter(&ps2idle);
 
 	change_pc(PCD);
 
@@ -559,6 +599,7 @@ int m65c02_execute(int cycles)
 {
 	segmentcycles = cycles;
 	m6502_ICount = cycles;
+	PS2IdleEnter(&ps2idle);
 
 	change_pc(PCD);
 
@@ -743,6 +784,7 @@ int deco16_execute(int cycles)
 {
 	segmentcycles = cycles;
 	m6502_ICount = cycles;
+	PS2IdleEnter(&ps2idle);
 
 	change_pc(PCD);
 

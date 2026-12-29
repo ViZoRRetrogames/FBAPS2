@@ -157,6 +157,7 @@ INT32 CpsRunInit()
 
 	//Init Draw Function
 	DrawFnInit();
+	{ extern void CpsGsInit(); CpsGsInit(); }
 	
 	pBurnDrvPalette = CpsPal;
 	
@@ -176,6 +177,7 @@ INT32 CpsRunExit()
 	if (Cps != 2 && Cps1Qs == 0 && !Cps1DisablePSnd) PsndExit();
 
 	// Graphics exit
+	{ extern void CpsGsExit(); CpsGsExit(); }
 	CpsObjExit();
 	CpsPalExit();
 

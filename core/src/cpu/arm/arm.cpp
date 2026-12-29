@@ -264,6 +264,49 @@ static void HandleCoPro( UINT32 insn);
 static UINT32 decodeShift( UINT32 insn, UINT32 *pCarry);
 static void arm_check_irq_state(void);
 
+/* PS2: espera activa generica (ver ../ps2_idle.h) */
+#include "../ps2_idle.h"
+extern UINT8 **ArmMemBase[3];
+extern UINT8 *ArmMem16[512];
+extern UINT32 ArmSpeedHackAddress;
+static struct { UINT32 wc, cyc, pc; int valid, misses, backoff, skip; UINT32 regs[kNumRegisters]; } armidle;
+static void arm_idle_test(void)
+{
+	const UINT32 pc = R15 & ADDRESS_MASK;
+	if (armidle.valid && armidle.pc == pc) {
+		if (armidle.skip) { armidle.skip--; armidle.misses = 0; return; }
+		int same = armidle.wc == ps2cpu_wcount && ps2idle_logn <= PS2IDLE_LOG && !memcmp(armidle.regs, arm.sArmRegister, sizeof(armidle.regs));
+		if (same) for (int i = 0; i < ps2idle_logn; i++) if (*ps2idle_logp[i] != ps2idle_logv[i]) { same = 0; break; }
+		const UINT32 period = (UINT32)-arm_icount - armidle.cyc;
+		if (same) {
+			armidle.backoff = 0;
+			if (!arm.pendingIrq && !arm.pendingFiq) { int skip = PS2IdleSkip(arm_icount, period); arm_icount -= skip; ps2cpu_idle_cycles += skip; }
+		} else {
+			armidle.backoff = armidle.backoff ? (armidle.backoff >= 16 ? 32 : armidle.backoff * 2) : 1;
+			armidle.skip = armidle.backoff;
+			armidle.wc = ps2cpu_wcount; memcpy(armidle.regs, arm.sArmRegister, sizeof(armidle.regs));
+		}
+		armidle.cyc = (UINT32)-arm_icount; ps2idle_logn = 0; armidle.misses = 0;
+		return;
+	}
+	if (!armidle.valid || ++armidle.misses > 64) {
+		armidle.valid = 1; armidle.misses = armidle.backoff = armidle.skip = 0; armidle.pc = pc;
+		armidle.wc = ps2cpu_wcount; armidle.cyc = (UINT32)-arm_icount; memcpy(armidle.regs, arm.sArmRegister, sizeof(armidle.regs));
+		ps2idle_logn = 0;
+	}
+}
+
+/* PS2: que combinaciones de NZCV cumplen cada condicion (un bit por combinacion) */
+static UINT16 arm_cond[16];
+static void arm_cond_init(void)
+{
+	for (int f = 0; f < 16; f++) {
+		const int n = (f >> 3) & 1, z = (f >> 2) & 1, c = (f >> 1) & 1, v = f & 1;
+		const int r[16] = { z, !z, c, !c, n, !n, v, !v, c && !z, !c || z, n == v, n != v, !z && n == v, z || n != v, 1, 0 };
+		for (int k = 0; k < 16; k++) if (r[k]) arm_cond[k] |= 1 << f;
+	}
+}
+
 /***************************************************************************/
 
 inline void cpu_write32( int addr, UINT32 data )
@@ -321,75 +364,20 @@ inline void SetModeRegister( int mode, int rIndex, UINT32 value )
 
 /***************************************************************************/
 
+static void arm_dec_flush(void);
 void ArmReset(void)
 {
+	arm_dec_flush();
 	memset(&arm, 0, sizeof(arm));
 
 	/* start up in SVC mode with interrupts disabled. */
 	R15 = eARM_MODE_SVC|I_MASK|F_MASK;
 }
 
-int ArmRun( int cycles )
+/* lo poco comun: por las funciones de siempre. La condicion ya se ha comprobado */
+static void arm_slow(UINT32 insn)
 {
-	UINT32 pc;
-	UINT32 insn;
-
-	arm_icount = cycles;
-	arm.ArmLeftCycles = cycles;
-
-	do
-	{
-		/* load instruction */
-		pc = R15;
-		insn = ArmFetchLong( pc & ADDRESS_MASK );
-
-		switch (insn >> INSN_COND_SHIFT)
-		{
-		case COND_EQ:
-			if (Z_IS_CLEAR(pc)) goto L_Next;
-			break;
-		case COND_NE:
-			if (Z_IS_SET(pc)) goto L_Next;
-			break;
-		case COND_CS:
-			if (C_IS_CLEAR(pc)) goto L_Next;
-			break;
-		case COND_CC:
-			if (C_IS_SET(pc)) goto L_Next;
-			break;
-		case COND_MI:
-			if (N_IS_CLEAR(pc)) goto L_Next;
-			break;
-		case COND_PL:
-			if (N_IS_SET(pc)) goto L_Next;
-			break;
-		case COND_VS:
-			if (V_IS_CLEAR(pc)) goto L_Next;
-			break;
-		case COND_VC:
-			if (V_IS_SET(pc)) goto L_Next;
-			break;
-		case COND_HI:
-			if (C_IS_CLEAR(pc) || Z_IS_SET(pc)) goto L_Next;
-			break;
-		case COND_LS:
-			if (C_IS_SET(pc) && Z_IS_CLEAR(pc)) goto L_Next;
-			break;
-		case COND_GE:
-			if (!(pc & N_MASK) != !(pc & V_MASK)) goto L_Next; /* Use x ^ (x >> ...) method */
-			break;
-		case COND_LT:
-			if (!(pc & N_MASK) == !(pc & V_MASK)) goto L_Next;
-			break;
-		case COND_GT:
-			if (Z_IS_SET(pc) || (!(pc & N_MASK) != !(pc & V_MASK))) goto L_Next;
-			break;
-		case COND_LE:
-			if (Z_IS_CLEAR(pc) && (!(pc & N_MASK) == !(pc & V_MASK))) goto L_Next;
-			break;
-		case COND_NV:
-			goto L_Next;
-		}
+	UINT32 pc = R15;
 		/* Condition satisfied, so decode the instruction */
 		if ((insn & 0x0fc000f0u) == 0x00000090u)	/* Multiplication */
 		{
@@ -429,15 +417,396 @@ int ArmRun( int cycles )
 		}
 		else /* Undefined */
 		{
-			L_Next:
 			arm_icount -= S_CYCLE;
 			R15 += 4;
 		}
+}
 
-		arm_check_irq_state();
+static void arm_ram_log(UINT32 *p, UINT32 c)
+{
+	for (int k = 0; k < 4; k++) if ((c >> (k * 8)) & 0xff) PS2IdleLog((UINT8*)p + k);
+}
 
-	} while( arm_icount > 0 );
+/* PS2: instrucciones de la ROM ya descifradas, por paginas de 4 KB (1024 entradas de 8 bytes
+   mas un tope que avisa del cambio de pagina). Se piden segun se usan, hasta ARMDEC_PAGES; luego
+   se reciclan por turno. Cada pagina vale para un modo de la CPU, porque cambia el banco de
+   registros. Solo se guarda lo que no se puede escribir, asi que no puede quedarse anticuada. */
+enum { X_GEN, X_LI, X_ADDI, X_ANDI, X_ORRI, X_EORI, X_RSBI, X_ADDR, X_SUBR, X_ANDR, X_ORRR, X_MOVL, X_MOVR, X_MOVA,
+	X_CMPI, X_SUBSI, X_TSTI, X_CMPR, X_LDR, X_LDRB, X_STR, X_STRB, X_LDRP, X_LDRBP, X_STRP, X_STRBP, X_B, X_BL, X_BB, X_LIT, X_NEW, X_PAGE };
+struct ArmDec { UINT32 imm, w; };	/* w: operacion 0-5, rm*4 6-13, rn*4 13.., ver ARMW */
+#define ARMW(op, cond, rd, rn, rm, sh) ((op) | ((sh) << 5) | ((rm) << 10) | ((rn) << 16) | ((rd) << 22) | (((UINT32)((cond) ^ COND_AL)) << 28))
+#define ARMDEC_PAGES 40
+static struct { UINT32 tag; ArmDec *d; } armpage[ARMDEC_PAGES];
+static int armpage_n, armpage_next;
+static UINT8 armpage_ix[256];
+static void arm_dec_flush(void)
+{
+	for (int i = 0; i < ARMDEC_PAGES; i++) { if (armpage[i].d) free(armpage[i].d); armpage[i].d = NULL; armpage[i].tag = ~0u; }
+	armpage_n = armpage_next = 0; memset(armpage_ix, 0, sizeof(armpage_ix));
+}
 
+/* pagina descifrada de esa direccion y modo; NULL si no es ROM */
+static ArmDec *arm_dec_page(UINT32 tag)
+{
+	const UINT32 h = ((tag >> 12) ^ (tag << 6)) & 255;
+	int k = armpage_ix[h];
+	if (armpage[k].tag == tag && armpage[k].d) return armpage[k].d;
+	if (!ArmMemBase[2][(tag & 0x03fff000) >> 12] || ArmMemBase[1][(tag & 0x03fff000) >> 12]) return NULL;
+	for (k = 0; k < armpage_n; k++) if (armpage[k].tag == tag) { armpage_ix[h] = k; return armpage[k].d; }
+	if (armpage_n < ARMDEC_PAGES && (armpage[armpage_n].d = (ArmDec*)malloc(1025 * sizeof(ArmDec))) != NULL) k = armpage_n++;
+	else { if (!armpage_n) return NULL; k = armpage_next; armpage_next = (armpage_next + 1) % armpage_n; }
+	ArmDec *d = armpage[k].d;
+	for (int i = 0; i < 1024; i++) d[i].w = ARMW(X_NEW, COND_AL, 0, 0, 0, 0);
+	d[1024].w = ARMW(X_PAGE, COND_AL, 0, 0, 0, 0);
+	armpage[k].tag = tag; armpage_ix[h] = k;
+	return d;
+}
+
+struct ArmDecTmp { UINT8 op, cond, rd, rn, rm, sh; UINT32 imm; };
+static void arm_dec_fill1(ArmDecTmp *e, UINT32 pc, UINT32 insn)
+{
+	const int *rt = sRegisterTable[pc & 3];
+	const UINT32 rdi = (insn >> 12) & 15, rni = (insn >> 16) & 15, cls = (insn >> 25) & 7;
+	e->cond = insn >> 28; e->op = X_GEN; e->imm = insn;
+	e->rd = rt[rdi]; e->rn = rt[rni]; e->rm = rt[insn & 15]; e->sh = 0;
+	if (cls == 2) {
+		const UINT32 off = insn & INSN_SDT_IMM, up = insn & INSN_SDT_U, by = insn & INSN_SDT_B, ld = insn & INSN_SDT_L;
+		if (rdi == 15 || (insn & INSN_SDT_W)) return;
+		if (rni == 15) {		/* constante al lado del codigo */
+			const UINT32 ad = (pc & ADDRESS_MASK) + 8 + (up ? off : 0 - off), m = ad & 0x03ffffff;
+			const UINT8 *mp = ArmMemBase[0][m >> 12];
+			if (!(insn & INSN_SDT_P) || !ld || by || (ad & 3) || !mp || ArmMemBase[1][m >> 12]) return;
+			e->op = X_LIT; e->imm = *(const UINT32*)(mp + (m & 0xfff));
+			return;
+		}
+		if (!(insn & INSN_SDT_P) && rdi == rni) return;
+		e->op = (ld ? X_LDR : X_STR) + (by ? 1 : 0) + ((insn & INSN_SDT_P) ? 0 : X_LDRP - X_LDR);
+		e->imm = up ? off : 0 - off;
+		return;
+	}
+	if (cls <= 1) {
+		const UINT32 opc = (insn >> 21) & 15, s = insn & INSN_S;
+		if (rdi == 15 || rni == 15 || (cls == 0 && (insn & 0x10))) return;
+		if (cls == 1) {
+			const UINT32 r = (insn >> 7) & 30; UINT32 v = insn & 0xff; if (r) v = ROR(v, r);
+			int op = X_GEN;
+			if (s) {
+				if (opc == OPCODE_CMP) op = X_CMPI; else if (opc == OPCODE_SUB) op = X_SUBSI;
+				else if (opc == OPCODE_TST && !r) op = X_TSTI;
+			} else switch (opc) {
+				case OPCODE_ADD: op = X_ADDI; break;
+				case OPCODE_SUB: op = X_ADDI; v = 0 - v; break;
+				case OPCODE_AND: op = X_ANDI; break;
+				case OPCODE_BIC: op = X_ANDI; v = ~v; break;
+				case OPCODE_ORR: op = X_ORRI; break;
+				case OPCODE_EOR: op = X_EORI; break;
+				case OPCODE_RSB: op = X_RSBI; break;
+				case OPCODE_MOV: op = X_LI; break;
+				case OPCODE_MVN: op = X_LI; v = ~v; break;
+			}
+			if (op != X_GEN) { e->op = op; e->imm = v; }
+			return;
+		}
+		const UINT32 k = (insn >> 7) & 31, ty = (insn >> 5) & 3;
+		if ((insn & 15) == 15) return;
+		e->sh = k;
+		if (s) { if (opc == OPCODE_CMP && ty == 0 && k == 0) e->op = X_CMPR; return; }
+		if (ty == 0) switch (opc) {
+			case OPCODE_ADD: e->op = X_ADDR; break;
+			case OPCODE_SUB: e->op = X_SUBR; break;
+			case OPCODE_AND: e->op = X_ANDR; break;
+			case OPCODE_ORR: e->op = X_ORRR; break;
+			case OPCODE_MOV: e->op = X_MOVL; break;
+		} else if (k && opc == OPCODE_MOV && ty == 1) e->op = X_MOVR;
+		else if (k && opc == OPCODE_MOV && ty == 2) e->op = X_MOVA;
+		return;
+	}
+	if (cls == 5) {
+		const UINT32 back = (insn & 0x00800000u) && !(insn & INSN_BL);
+		if (back && (insn & 0x00ffffff) == 0x00fffffd && e->cond == COND_NE) return;	/* bucles de solo esperar */
+		e->op = (insn & INSN_BL) ? X_BL : back ? X_BB : X_B; e->rd = rt[14];
+		e->imm = (UINT32)((INT32)(insn << 8) >> 6) + 8;
+	}
+}
+
+static void arm_dec_fill(ArmDec *e, UINT32 pc, UINT32 insn)
+{
+	ArmDecTmp t;
+	arm_dec_fill1(&t, pc, insn);
+	e->imm = t.imm; e->w = ARMW(t.op, t.cond, t.rd, t.rn, t.rm, t.sh);
+}
+
+/* PS2: bucle principal. El contador de programa, los ciclos y la pagina de codigo van en
+   variables locales (registros de la consola); solo se vuelcan a la estructura cuando hace
+   falta: hardware, saltos hacia atras y instrucciones poco comunes. */
+int ArmRun( int cycles )
+{
+	UINT32 *const rg = arm.sArmRegister;
+	UINT8 **const rdmap = ArmMemBase[0], **const wrmap = ArmMemBase[1], **const fmap = ArmMemBase[2];
+	int ic = cycles;
+	UINT32 pc = R15;
+	const int *rt = sRegisterTable[pc & 3];
+
+	if (!arm_cond[COND_AL]) arm_cond_init();
+	armidle.valid = 0; ps2idle_logn = PS2IDLE_LOG + 1;		/* cada trozo empieza de cero */
+	arm_icount = cycles;
+	arm.ArmLeftCycles = cycles;
+
+#define SYNC_OUT() { R15 = pc; arm_icount = ic; }
+#define SYNC_IN()  { pc = R15; ic = arm_icount; rt = sRegisterTable[pc & 3]; }
+
+#define PCNOW ((((UINT8*)e - (UINT8*)pb) >> 1) + pa + fl)	/* direccion siguiente, con banderas y modo */
+#define OP   (w & 31)
+#define IMM  e[-1].imm
+#define SH   ((w >> 5) & 31)
+#define RD   rg[(w >> 22) & 63]
+#define RN   rg[(w >> 16) & 63]
+#define RM   rg[(w >> 10) & 63]
+#define NEXT { ic -= S_CYCLE; continue; }
+
+	ArmDec *e = NULL, *pb = NULL;
+	UINT32 pa = 0, fl = 0, tag = ~0u, insn;
+
+L_Enter:	/* se entra con pc completo (direccion, banderas y modo) */
+	fl = pc & ~ADDRESS_MASK;
+	if ((pc & 0x03fff003) != tag) { tag = pc & 0x03fff003; pa = pc & 0x03fff000; pb = arm_dec_page(tag); }
+	if (!pb) {		/* codigo en RAM o con trucos del juego: palabra a palabra */
+		if (ic <= 0) goto L_End;
+		SYNC_OUT(); insn = ArmFetchLong(pc & ADDRESS_MASK); SYNC_IN();
+		if (!((arm_cond[insn >> 28] >> (pc >> 28)) & 1)) { ic -= S_CYCLE; pc += 4; goto L_Enter; }
+		goto L_Gen;
+	}
+	e = pb + ((pc >> 2) & 1023);
+	goto L_Test;
+
+L_Jump:		/* salto sin cambio de banderas */
+	if (((pc ^ pa) & 0x03fff000) != 0) { pc = (pc & ADDRESS_MASK) | fl; goto L_Enter; }
+	e = pb + ((pc >> 2) & 1023);
+	goto L_Test;
+
+L_Irq:
+	if (arm.pendingIrq | arm.pendingFiq) { pc = PCNOW; SYNC_OUT(); arm_check_irq_state(); SYNC_IN(); goto L_Enter; }
+
+L_Test:
+	while (ic > 0)
+	{
+		const UINT32 w = e->w;
+		UINT32 ad, v;
+		e++;
+		if (__builtin_expect(w >> 28, 0) && !((arm_cond[(w >> 28) ^ COND_AL] >> (fl >> 28)) & 1)) { ic -= S_CYCLE; continue; }
+		switch (OP) {
+		case X_LI:   RD = IMM; ic -= S_CYCLE; continue;
+		case X_LIT:  RD = IMM; ic -= S_CYCLE + I_CYCLE + N_CYCLE; continue;
+		case X_ADDI: RD = RN + IMM; NEXT
+		case X_ANDI: RD = RN & IMM; NEXT
+		case X_ORRI: RD = RN | IMM; NEXT
+		case X_EORI: RD = RN ^ IMM; NEXT
+		case X_RSBI: RD = IMM - RN; NEXT
+		case X_ADDR: RD = RN + (RM << SH); NEXT
+		case X_SUBR: RD = RN - (RM << SH); NEXT
+		case X_ANDR: RD = RN & (RM << SH); NEXT
+		case X_ORRR: RD = RN | (RM << SH); NEXT
+		case X_MOVL: RD = RM << SH; NEXT
+		case X_MOVR: RD = RM >> SH; NEXT
+		case X_MOVA: RD = (UINT32)((INT32)RM >> SH); NEXT
+		case X_TSTI: v = RN & IMM; fl = (fl & ~(N_MASK | Z_MASK)) | ((UINT32)(v == 0) << Z_BIT); NEXT
+		case X_CMPR: v = RM; goto L_Cmp;
+		case X_CMPI: case X_SUBSI: v = IMM;
+		L_Cmp: {
+			const UINT32 a = RN, r = a - v;
+			fl = (fl & ~(N_MASK | Z_MASK | C_MASK | V_MASK)) | (r & SIGN_BIT) | ((UINT32)(r == 0) << Z_BIT) | ((UINT32)(a >= v) << C_BIT) | ((((a ^ v) & (a ^ r)) >> 31) << V_BIT);
+			if (OP == X_SUBSI) RD = r;
+			NEXT
+		}
+		case X_LDRP: ad = RN; RN = ad + IMM; goto L_Ldr;
+		case X_LDR: ad = RN + IMM;
+		L_Ldr: {
+			const UINT32 m = ad & 0x03ffffff; const UINT8 *mp = rdmap[m >> 12];
+			ic -= S_CYCLE + I_CYCLE + N_CYCLE;
+			if (mp && !(ad & 3)) { RD = *(const UINT32*)(mp + (m & 0xfff)); continue; }
+			R15 = PCNOW - 4; arm_icount = ic; v = READ32(ad); ic = arm_icount; RD = v; 
+			goto L_Irq;
+		}
+		case X_LDRBP: ad = RN; RN = ad + IMM; goto L_Ldrb;
+		case X_LDRB: ad = RN + IMM;
+		L_Ldrb: {
+			const UINT32 m = ad & 0x03ffffff; const UINT8 *mp = rdmap[m >> 12];
+			ic -= S_CYCLE + I_CYCLE + N_CYCLE;
+			if (mp) { RD = mp[m & 0xfff]; continue; }
+			R15 = PCNOW - 4; arm_icount = ic; v = READ8(ad); ic = arm_icount; RD = v; 
+			goto L_Irq;
+		}
+		case X_STRP: ad = RN; RN = ad + IMM; goto L_Str;
+		case X_STR: ad = RN + IMM;
+		L_Str: {
+			const UINT32 m = ad & 0x03ffffff; UINT8 *mp = wrmap[m >> 12];
+			ic -= 2 * N_CYCLE; v = RD;
+			if (mp) {
+				UINT32 *p = (UINT32*)(mp + (m & 0xffc)); const UINT32 c = *p ^ v;
+				if (c) { if (ps2idle_logn <= PS2IDLE_LOG) arm_ram_log(p, c); *p = v; }
+				continue;
+			}
+			if (m < 0x200000 && (mp = ArmMem16[m >> 12]) != NULL) { *(UINT16*)(mp + ((m & 0xffc) >> 1)) = v; ps2cpu_wcount++; continue; }
+			R15 = PCNOW - 4; arm_icount = ic; WRITE32(ad, v); ic = arm_icount; 
+			goto L_Irq;
+		}
+		case X_STRBP: ad = RN; RN = ad + IMM; goto L_Strb;
+		case X_STRB: ad = RN + IMM;
+		L_Strb: {
+			const UINT32 m = ad & 0x03ffffff; UINT8 *mp = wrmap[m >> 12];
+			ic -= 2 * N_CYCLE; v = (UINT8)RD;
+			if (mp) { UINT8 *p = mp + (m & 0xfff); if (*p != v) { if (ps2idle_logn <= PS2IDLE_LOG) PS2IdleLog(p); *p = v; } continue; }
+			R15 = PCNOW - 4; arm_icount = ic; WRITE8(ad, (UINT8)v); ic = arm_icount; 
+			goto L_Irq;
+		}
+		case X_BL: RD = PCNOW;		/* sigue */
+		case X_B:
+			ic -= 2 * S_CYCLE + N_CYCLE;
+			pc = PCNOW - 4 + IMM;
+			goto L_Jump;
+		case X_BB:			/* vuelta de bucle: solo se mira si es una espera cuando toca */
+			pc = ((PCNOW - 4 + IMM) & ADDRESS_MASK) | fl;
+			ic -= 2 * S_CYCLE + N_CYCLE;
+			if (!ps2cpu_idle_on) goto L_Jump;
+			if (armidle.valid) {
+				if (armidle.pc == (pc & ADDRESS_MASK)) { if (armidle.skip) { armidle.skip--; armidle.misses = 0; goto L_Jump; } }
+				else if (armidle.misses < 64) { armidle.misses++; goto L_Jump; }
+			}
+			SYNC_OUT(); arm_idle_test(); SYNC_IN();
+			goto L_Enter;
+		case X_NEW:
+			if (((PCNOW - 4) & ADDRESS_MASK) == ArmSpeedHackAddress) {	/* truco del driver: se avisa cada vez, sin guardarla */
+				pc = PCNOW - 4;
+				SYNC_OUT(); insn = ArmFetchLong(pc & ADDRESS_MASK); SYNC_IN();
+				if (!((arm_cond[insn >> 28] >> (pc >> 28)) & 1)) { ic -= S_CYCLE; pc += 4; goto L_Enter; }
+				goto L_Gen;
+			}
+			arm_dec_fill(e - 1, PCNOW - 4, *(const UINT32*)(fmap[pa >> 12] + (((UINT8*)(e - 1) - (UINT8*)pb) >> 1)));
+			e--; continue;
+		case X_PAGE: pc = PCNOW - 4; goto L_Enter;
+		default: insn = IMM; pc = PCNOW - 4; goto L_Gen;
+		}
+	}
+	pc = PCNOW;
+	goto L_End;
+
+L_Gen:
+	{
+		const UINT32 rdi = (insn >> 12) & 15, rni = (insn >> 16) & 15;
+		const UINT32 cls = (insn >> 25) & 7;
+
+		if (cls == 2)		/* lectura o escritura con desplazamiento fijo */
+		{
+			const UINT32 off = insn & INSN_SDT_IMM, pre = insn & INSN_SDT_P;
+			UINT32 ad;
+			if (rdi == 15 || (insn & INSN_SDT_W) || (rni == 15 && !pre)) goto L_Slow;
+			const UINT32 base = (rni == 15) ? (pc & ADDRESS_MASK) + 8 : rg[rt[rni]];
+			ad = !pre ? base : (insn & INSN_SDT_U) ? base + off : base - off;
+			const UINT32 m = ad & 0x03ffffff;
+			if (insn & INSN_SDT_L) {
+				const UINT8 *mp = rdmap[m >> 12];
+				UINT32 v;
+				ic -= S_CYCLE + I_CYCLE + N_CYCLE;
+				if (mp && (insn & INSN_SDT_B)) v = mp[m & 0xfff];
+				else if (mp && !(ad & 3)) v = *(const UINT32*)(mp + (m & 0xfff));
+				else { SYNC_OUT(); v = (insn & INSN_SDT_B) ? READ8(ad) : READ32(ad); SYNC_IN(); }
+				rg[rt[rdi]] = v;
+			} else {
+				const UINT32 v = rg[rt[rdi]];
+				UINT8 *mp = wrmap[m >> 12];
+				ic -= 2 * N_CYCLE;
+				if (mp && !(insn & INSN_SDT_B)) {
+					UINT32 *p = (UINT32*)(mp + (m & 0xffc)); const UINT32 c = *p ^ v;
+					if (c) { if (ps2idle_logn <= PS2IDLE_LOG) arm_ram_log(p, c); *p = v; }
+				} else { SYNC_OUT(); if (insn & INSN_SDT_B) { WRITE8(ad, (UINT8)v); } else { WRITE32(ad, v); } SYNC_IN(); }
+			}
+			if (!pre && rdi != rni) rg[rt[rni]] = (insn & INSN_SDT_U) ? base + off : base - off;
+			pc += 4;
+			goto L_Done;
+		}
+
+		if (cls <= 1)		/* calculo entre registros normales */
+		{
+			const UINT32 opc = (insn >> 21) & 15;
+			UINT32 op2, sc = 0, rd, a;
+			if (rdi == 15 || rni == 15 || (cls == 0 && (insn & 0x10))) goto L_Slow;
+			if (cls == 1) {
+				const UINT32 by = (insn >> 7) & 30;
+				op2 = insn & 0xff;
+				if (by) { op2 = ROR(op2, by); sc = op2 & SIGN_BIT; } else sc = pc & C_MASK;
+			} else {
+				const UINT32 rmi = insn & 15, k = (insn >> 7) & 31, ty = (insn >> 5) & 3;
+				if (rmi == 15) goto L_Slow;
+				op2 = rg[rt[rmi]];
+				if (ty == 0) { if (k) { sc = op2 & (1u << (32 - k)); op2 <<= k; } else sc = pc & C_MASK; }
+				else if (k == 0) goto L_Slow;
+				else {
+					sc = op2 & (1u << (k - 1));
+					if (ty == 1) op2 >>= k;
+					else if (ty == 2) op2 = (UINT32)((INT32)op2 >> k);
+					else op2 = ROR(op2, k);
+				}
+			}
+			a = rg[rt[rni]];
+			switch (opc) {
+			case OPCODE_AND: case OPCODE_TST: rd = a & op2; goto L_Logic;
+			case OPCODE_EOR: case OPCODE_TEQ: rd = a ^ op2; goto L_Logic;
+			case OPCODE_ORR: rd = a | op2; goto L_Logic;
+			case OPCODE_BIC: rd = a & ~op2; goto L_Logic;
+			case OPCODE_MOV: rd = op2; goto L_Logic;
+			case OPCODE_MVN: rd = ~op2;
+			L_Logic:
+				if (insn & INSN_S) pc = (pc & ~(N_MASK | Z_MASK | C_MASK)) | (rd & SIGN_BIT) | ((UINT32)(rd == 0) << Z_BIT) | ((UINT32)(sc != 0) << C_BIT);
+				break;
+			case OPCODE_RSB: { UINT32 t = a; a = op2; op2 = t; }	/* sigue en SUB */
+			case OPCODE_SUB: case OPCODE_CMP:
+				rd = a - op2;
+				if (insn & INSN_S) pc = (pc & ~(N_MASK | Z_MASK | C_MASK | V_MASK)) | (rd & SIGN_BIT) | ((UINT32)(rd == 0) << Z_BIT) | ((UINT32)(a >= op2) << C_BIT) | ((((a ^ op2) & (a ^ rd)) >> 31) << V_BIT);
+				break;
+			case OPCODE_ADD: case OPCODE_CMN:
+				rd = a + op2;
+				if (insn & INSN_S) pc = (pc & ~(N_MASK | Z_MASK | C_MASK | V_MASK)) | (rd & SIGN_BIT) | ((UINT32)(rd == 0) << Z_BIT) | ((UINT32)(~a < op2) << C_BIT) | (((~(a ^ op2) & (a ^ rd)) >> 31) << V_BIT);
+				break;
+			default: goto L_Slow;
+			}
+			if ((opc & 0xc) != 0x8) rg[rt[rdi]] = rd;
+			pc += 4;
+			ic -= S_CYCLE;
+			goto L_Enter;
+		}
+
+		if (cls == 5 && !((insn & 0x00800000u) && !(insn & INSN_BL) && ps2cpu_idle_on))	/* salto que no es una vuelta de bucle */
+		{
+			if (insn & INSN_BL) rg[rt[14]] = pc + 4;
+			pc = ((pc + (UINT32)((INT32)(insn << 8) >> 6) + 8) & ADDRESS_MASK) | (pc & ~ADDRESS_MASK);
+			ic -= 2 * S_CYCLE + N_CYCLE;
+			goto L_Enter;
+		}
+
+	}
+L_Slow:
+		SYNC_OUT();
+		arm_slow(insn);
+		SYNC_IN();
+
+L_Done:
+		if (arm.pendingIrq | arm.pendingFiq) { SYNC_OUT(); arm_check_irq_state(); SYNC_IN(); }
+
+	goto L_Enter;
+L_End:
+#undef SYNC_OUT
+#undef RD
+#undef RN
+#undef RM
+#undef NEXT
+#undef PCNOW
+#undef OP
+#undef IMM
+#undef SH
+#undef SYNC_IN
+
+	R15 = pc;
+	arm_icount = ic;
 	arm.ArmTotalCycles += (cycles - arm_icount);
 
 	return cycles - arm_icount;
@@ -522,6 +891,24 @@ static void HandleBranch(  UINT32 insn )
 		R15 = ((R15 + (off + 8)) & ADDRESS_MASK) | (R15 & ~ADDRESS_MASK);
 	}
 	arm_icount -= 2 * S_CYCLE + N_CYCLE;
+	if ((off & 0x2000000u) && !(insn & INSN_BL) && ps2cpu_idle_on) {
+		/* PS2: "SUBS Rx,Rx,#1 / BNE" solo hace tiempo: se dan de golpe las vueltas que
+		   caben, dejando siempre la ultima para que acabe como siempre */
+		if (off == (0x3fffff4u) && insn >> INSN_COND_SHIFT == COND_NE) {
+			const UINT32 fa = R15 & ADDRESS_MASK; const UINT8 *fp = ArmMemBase[2][fa >> 12];
+			const UINT32 op = fp ? *(const UINT32*)(fp + (fa & 0xffc)) : 0, rx = (op >> 12) & 15;
+			if ((op & 0xfff00fffu) == 0xe2500001u && ((op >> 16) & 15) == rx && rx != 15) {
+				const UINT32 v = GetRegister(rx); INT32 n = (arm_icount - 1) / (2 * S_CYCLE + N_CYCLE + S_CYCLE);
+				if (v > 1 && v < 0x80000000u && n > 0) {
+					if ((UINT32)n > v - 1) n = v - 1;
+					SetRegister(rx, v - n);
+					arm_icount -= n * (2 * S_CYCLE + N_CYCLE + S_CYCLE); ps2cpu_idle_cycles += n * 4;
+				}
+				return;
+			}
+		}
+		arm_idle_test();
+	}
 }
 
 static void HandleMemSingle( UINT32 insn )
@@ -1439,3 +1826,5 @@ int ArmScan(int nAction)
 
 	return 0;
 }
+
+void ArmDecFree() { arm_dec_flush(); }	/* PS2: al cerrar el juego */

@@ -73,20 +73,20 @@
  *  RDOP    read an opcode
  ***************************************************************/
 //#define RDOP() cpu_readop(PCW++); m6502_ICount -= 1
-#define RDOP() M6502ReadOp(PCW++); m6502_ICount -= 1
+#define RDOP() PS2_RdOp(PCW++); m6502_ICount -= 1
 #define PEEKOP() M6502ReadOp(PCW)
 
 /***************************************************************
  *  RDOPARG read an opcode argument
  ***************************************************************/
 //#define RDOPARG() cpu_readop_arg(PCW++); m6502_ICount -= 1
-#define RDOPARG() M6502ReadOpArg(PCW++); m6502_ICount -= 1
+#define RDOPARG() PS2_RdArg(PCW++); m6502_ICount -= 1
 
 /***************************************************************
  *  RDMEM   read memory
  ***************************************************************/
 //#define RDMEM(addr) program_read_byte_8le(addr); m6502_ICount -= 1
-#define RDMEM(addr) M6502ReadByte(addr); m6502_ICount -= 1
+#define RDMEM(addr) PS2_RdMem(addr); m6502_ICount -= 1
 
 /***************************************************************
  *  WRMEM   write memory
@@ -110,6 +110,7 @@
 			}														\
 			PCD = EAD;												\
 			CHANGE_PC;												\
+			PS2_IDLE_CHK()											\
 		}															\
 	}
 
@@ -546,7 +547,7 @@
 	if( EAD == PPC && !m6502.pending_irq && !m6502.after_cli )	\
 		if( m6502_ICount > 0 ) m6502_ICount = 0;				\
 	PCD = EAD;													\
-	CHANGE_PC
+	CHANGE_PC; PS2_IDLE_CHK()
 
 /* 6502 ********************************************************
  *  JSR Jump to subroutine

@@ -4,6 +4,7 @@
 //
 
 #include "burnint.h"
+#include "ps2_gslist.h"
 #include "burn_shift.h"
 
 INT32 BurnShiftEnabled = 1; // enable/disable rendering
@@ -348,6 +349,14 @@ void BurnShiftRender()
 		if (xpos < 0 || xpos > (nScreenWidth - shift_size)) return;
 
 		{
+			if (nPS2GsReady) {		// PS2: la imagen la pinta el chip grafico
+				for (INT32 y = 0; y < 8; y++) for (INT32 x = 0; x < 8; x++) {
+					INT32 n = 0;
+					while (x + n < 8 && BurnGearRender[y * 8 + x + n] == 1) n++;
+					if (n) PS2GsFill(PS2GS_RAWCOLOR | (shift_color & 0xffffff), xpos + x, ypos + y, n, 1);
+					x += n;
+				}
+			} else
 			for (INT32 y = 0; y < 8; y++)
 			{
 				UINT8 *ptr = pBurnDraw + (((ypos + y) * nScreenWidth) + xpos) * nBurnBpp;

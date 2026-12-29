@@ -707,6 +707,7 @@ UINT8 __fastcall System18Z80PortRead(UINT16 a)
 		}
 		
 		case 0xc0: {
+			SEK_STABLE_READ();	// solo la cambia el 68000, entre trozos
 			return System16SoundLatch;
 		}
 	}
@@ -787,6 +788,7 @@ void __fastcall System18Z80PortWrite(UINT16 a, UINT8 d)
 UINT8 __fastcall System18Z80Read(UINT16 a)
 {
 	if (a >= 0xd000 && a <= 0xdfff) {
+		SEK_STABLE_READ();	// es memoria
 		return RF5C68PCMRead(a - 0xd000);
 	}
 
@@ -1022,7 +1024,7 @@ static INT32 System16MemIndex()
 	System16Sprites2     = Next; Next += System16Sprite2RomSize;
 	
 	if (HasRoad) {
-		System16Roads        = Next; Next += 0x40000;
+		System16Roads        = Next; Next += 0x40200;
 	}
 	
 	System16Palette      = (UINT32*)Next; Next += System16PaletteEntries * 3 * sizeof(UINT32) + (((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_SYSTEM18) ? (0x40 * sizeof(UINT32)) : 0);
@@ -3270,6 +3272,8 @@ INT32 OutrunFrame()
 	ZetNewFrame();
 
 	for (i = 0; i < nInterleave; i++) {
+		// PS2: trozos de 1/20 de fotograma, mas los puntos donde hay interrupciones
+		if (nPS2InterleaveMax < 100 && (i + 1) % 5 && !(i == 20 || i == 60 || i == 80)) continue;
 		INT32 nCurrentCPU, nNext;
 
 		// Run 68000 #1
@@ -3300,7 +3304,7 @@ INT32 OutrunFrame()
 		ZetClose();
 
 		if (pBurnSoundOut) {
-			INT32 nSegmentLength = nBurnSoundLen / nInterleave;
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 
 			ZetOpen(0);
@@ -3366,6 +3370,8 @@ INT32 XBoardFrame()
 	ZetNewFrame();
 	
 	for (i = 0; i < nInterleave; i++) {
+		// PS2: trozos de 1/20 de fotograma, mas los puntos donde hay interrupciones
+		if (nPS2InterleaveMax < 100 && (i + 1) % 5 && !(i == 20 || i == 40 || i == 60 || i == 80)) continue;
 		INT32 nCurrentCPU, nNext;
 
 		// Run 68000 #1
@@ -3409,7 +3415,7 @@ INT32 XBoardFrame()
 		}
 
 		if (pBurnSoundOut) {
-			INT32 nSegmentLength = nBurnSoundLen / nInterleave;
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 
 			ZetOpen(0);
@@ -3462,6 +3468,8 @@ INT32 XBoardFrameGPRider()
 	ZetNewFrame();
 	
 	for (i = 0; i < nInterleave; i++) {
+		// PS2: trozos de 1/20 de fotograma, mas los puntos donde hay interrupciones
+		if (nPS2InterleaveMax < 100 && (i + 1) % 5 && !(i == 20 || i == 40 || i == 60 || i == 80 || i == 21 || i == 41 || i == 61 || i == 81 || i == 98)) continue;
 		INT32 nCurrentCPU, nNext;
 
 		// Run 68000 #1
@@ -3508,7 +3516,7 @@ INT32 XBoardFrameGPRider()
 		}
 
 		if (pBurnSoundOut) {
-			INT32 nSegmentLength = nBurnSoundLen / nInterleave;
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 
 			ZetOpen(0);

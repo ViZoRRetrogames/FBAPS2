@@ -5,6 +5,7 @@
 #include "m68000_intf.h"
 #include "h6280_intf.h"
 #include "deco16ic.h"
+#include "ps2_gslist.h"
 #include "msm6295.h"
 #include "burn_ym2151.h"
 
@@ -153,7 +154,7 @@ static UINT16 __fastcall tumblep_main_read_word(UINT32 address)
 			return (DrvDips[1] << 8) | (DrvDips[0] << 0);
 
 		case 0x180008:
-			return (DrvInputs[1] & ~0x0008) | (deco16_vblank & 0x0008);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & ~0x0008) | (deco16_vblank & 0x0008));
 	}
 
 	return 0;
@@ -175,7 +176,7 @@ static UINT8 __fastcall tumblep_main_read_byte(UINT32 address)
 
 		case 0x180008:
 		case 0x180009:
-			return (DrvInputs[1] & ~0x0008) | (deco16_vblank & 0x0008);
+			return SEK_STABLE_READ(), ((DrvInputs[1] & ~0x0008) | (deco16_vblank & 0x0008));
 	}
 
 	return 0;
@@ -286,6 +287,7 @@ static INT32 DrvInit()
 	BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_2, 0.45, BURN_SND_ROUTE_RIGHT);
 
 	GenericTilesInit();
+	deco16GsInit(0x400, DrvGfxROM2, 0x200000, NULL, 0);	// PS2: que pinte el GS
 
 	DrvDoReset();
 
@@ -398,6 +400,7 @@ static void draw_sprites()
 
 static INT32 DrvDraw()
 {
+	PS2GsGenBegin();
 //	if (DrvRecalc) {
 		DrvPaletteRecalc();
 		DrvRecalc = 0;
@@ -405,9 +408,7 @@ static INT32 DrvDraw()
 
 	deco16_pf12_update();
 
-	for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
-		pTransDraw[i] = 0x100;
-	}
+	BurnTransferClear((UINT16)0x100);
 
 	if (nBurnLayer & 1) deco16_draw_layer(1, pTransDraw, DECO16_LAYER_OPAQUE);
 
@@ -455,12 +456,13 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
-		nCyclesDone[1] += h6280Run(nCyclesTotal[1] / nInterleave);
+		if (i != 206 && i != nInterleave - 1 && (i + 1) % 16) continue;	// PS2: varias lineas de golpe
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
+		nCyclesDone[1] += h6280Run((i + 1) * (nCyclesTotal[1] / nInterleave) - nCyclesDone[1]);
 
 		if (i == 206) deco16_vblank = 0x08;
 		
-		if (pBurnSoundOut && PS2_SND_SLICE(i, nInterleave)) {
+		if (pBurnSoundOut) {
 			INT32 nSegmentLength = ((i + 1) * nBurnSoundLen / nInterleave) - nSoundBufferPos;	// PS2: reparto proporcional (antes truncaba y dejaba un resto grande al final)
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);

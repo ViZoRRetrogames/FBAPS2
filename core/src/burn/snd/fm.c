@@ -194,12 +194,12 @@
 *	TL_RES_LEN - sinus resolution (X axis)
 */
 #define TL_TAB_LEN (13*2*TL_RES_LEN)
-static signed int tl_tab[TL_TAB_LEN];
+static INT16 tl_tab[TL_TAB_LEN];	/* PS2: 16 bits, para que quepa mejor en la cache */
 
 #define ENV_QUIET		(TL_TAB_LEN>>3)
 
 /* sin waveform table in 'decibel' scale */
-static unsigned int sin_tab[SIN_LEN];
+static UINT16 sin_tab[SIN_LEN];
 
 /* sustain level table (3dB per step) */
 /* bit0, bit1, bit2, bit3, bit4, bit5, bit6 */
@@ -889,6 +889,7 @@ INLINE void TimerBOver(FM_ST *ST)
 
 
 #if FM_BUSY_FLAG_SUPPORT
+extern int ps2_hwread_stable;
 INLINE UINT8 FM_STATUS_FLAG(FM_ST *ST)
 {
 	if( ST->BusyExpire )
@@ -898,6 +899,9 @@ INLINE UINT8 FM_STATUS_FLAG(FM_ST *ST)
 		/* expire */
 		ST->BusyExpire = 0;
 	}
+	/* PS2: sin contar "ocupado", el estado solo cambia cuando vence un temporizador, y
+	   eso corta el trozo de ejecucion: un bucle que solo lee esto es una espera */
+	ps2_hwread_stable = 1;
 	return ST->status;
 }
 INLINE void FM_BUSY_SET(FM_ST *ST,int busyclock )
@@ -2298,6 +2302,15 @@ void YM2203UpdateOne(int num, INT16 *buffer, int length)
 	LFO_AM = 0;
 	LFO_PM = 0;
 
+	/* PS2: los canales con los cuatro operadores apagados y sin nada pendiente no suenan
+	   ni cambian (al pulsar una nota la fase empieza de cero): se saltan enteros */
+	int on[3];
+	for (i = 0; i < 3; i++) {
+		FM_CH *c = cch[i]; int k, off = !(c->op1_out[0] | c->op1_out[1] | c->mem_value) && !(i == 2 && (State->mode & 0xc0));
+		for (k = 0; k < 4 && off; k++) if (c->SLOT[k].state != EG_OFF || c->SLOT[k].vol_out < ENV_QUIET || c->SLOT[k].volume < MAX_ATT_INDEX) off = 0;
+		on[i] = !off;
+	}
+
 	/* buffering */
 	for (i=0; i < length ; i++)
 	{
@@ -2313,15 +2326,15 @@ void YM2203UpdateOne(int num, INT16 *buffer, int length)
 			OPN->eg_timer -= OPN->eg_timer_overflow;
 			OPN->eg_cnt++;
 
-			advance_eg_channel(OPN, &cch[0]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[1]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[2]->SLOT[SLOT1]);
+			if (on[0]) advance_eg_channel(OPN, &cch[0]->SLOT[SLOT1]);
+			if (on[1]) advance_eg_channel(OPN, &cch[1]->SLOT[SLOT1]);
+			if (on[2]) advance_eg_channel(OPN, &cch[2]->SLOT[SLOT1]);
 		}
 
 		/* calculate FM */
-		chan_calc(OPN, cch[0], 0 );
-		chan_calc(OPN, cch[1], 1 );
-		chan_calc(OPN, cch[2], 2 );
+		if (on[0]) chan_calc(OPN, cch[0], 0 );
+		if (on[1]) chan_calc(OPN, cch[1], 1 );
+		if (on[2]) chan_calc(OPN, cch[2], 2 );
 
 		/* buffering */
 		{
@@ -4225,6 +4238,166 @@ static YM2612 *FM2612=NULL;	/* array of YM2612's */
 static int dacen;
 
 /* Generate samples for one of the YM2612s */
+
+/* ------------------------------------------------------------------------
+   PS2: YM2612/YM3438 por bloques. En vez de recorrer los canales en cada
+   muestra, se calcula cada canal entero para un bloque de muestras: los
+   canales no dependen unos de otros. Mismo resultado que chan_calc +
+   advance_eg_channel, y los canales en silencio no cuestan nada.
+   ------------------------------------------------------------------------ */
+#define OPB 64
+static UINT8  opb_egn[OPB];
+static UINT8  opb_am[OPB], opb_pm[OPB];
+static INT32  opb_l[OPB], opb_r[OPB];
+
+/* pasos de envolvente en los que este canal puede cambiar algo */
+static UINT32 opb_egmask(FM_CH *CH)
+{
+	INT32 k; UINT32 m = ~0;
+	for (k = 0; k < 4; k++) {
+		FM_SLOT *S = &CH->SLOT[k]; UINT32 sh, sel;
+		if (S->state == EG_OFF) continue;
+		if (S->ssg & 0x08) return 0;
+		if (S->state == EG_ATT) { sh = S->eg_sh_ar; sel = S->eg_sel_ar; }
+		else if (S->state == EG_DEC) { if (S->volume >= (INT32)S->sl) return 0; sh = S->eg_sh_d1r; sel = S->eg_sel_d1r; }
+		else if (S->state == EG_SUS) { if (S->volume >= MAX_ATT_INDEX) continue; sh = S->eg_sh_d2r; sel = S->eg_sel_d2r; }
+		else { sh = S->eg_sh_rr; sel = S->eg_sel_rr; }
+		if (sel == 18 * RATE_STEPS) continue;	/* ritmo infinito: no se mueve */
+		sh = (1 << sh) - 1;
+		if (sh < m) m = sh;
+	}
+	return m;
+}
+
+static __attribute__((noinline)) UINT32 opb_tick(FM_OPN *OPN, FM_CH *CH, UINT32 cnt)
+{
+	OPN->eg_cnt = cnt;
+	advance_eg_channel(OPN, &CH->SLOT[SLOT1]);
+	return opb_egmask(CH);
+}
+
+#define OPB_OP(d, ph, env, pm) do { \
+	UINT32 p_ = stab[(((ph) >> FREQ_SH) + (pm)) & SIN_MASK] + ((env) << 3); \
+	if (p_ < TL_TAB_LEN) d += ttab[p_]; } while (0)
+
+static inline __attribute__((always_inline)) void opb_voice(FM_OPN *OPN, FM_CH *CH, INT32 chnum, INT32 length, UINT32 cnt, UINT32 panl, UINT32 panr, const int alg, const int lfo)
+{
+	FM_SLOT *S1 = &CH->SLOT[SLOT1], *S2 = &CH->SLOT[SLOT2], *S3 = &CH->SLOT[SLOT3], *S4 = &CH->SLOT[SLOT4];
+	const INT16 *ttab = tl_tab; const UINT16 *stab = sin_tab;
+	UINT32 ph1 = S1->phase, ph2 = S2->phase, ph3 = S3->phase, ph4 = S4->phase;
+	const UINT32 f1 = S1->Incr, f2 = S2->Incr, f3 = S3->Incr, f4 = S4->Incr;
+	INT32 fbp = CH->op1_out[0], fbc = CH->op1_out[1], memv = CH->mem_value;
+	const INT32 fb = CH->FB;
+	UINT32 t1 = S1->vol_out, t2 = S2->vol_out, t3 = S3->vol_out, t4 = S4->vol_out;
+	UINT32 egm = 0;		/* el primer paso siempre se hace: puede haber cambiado el volumen (TL) */
+	INT32 i;
+	__asm__("" : "+r"(ttab)); __asm__("" : "+r"(stab));
+
+	for (i = 0; i < length; i++)
+	{
+		INT32 n = opb_egn[i], m2v = 0, c1v = 0, c2v = 0, memn = 0, outv = 0;
+		UINT32 e1 = t1, e2 = t2, e3 = t3, e4 = t4;
+		if (lfo) {
+			UINT32 AM = (UINT32)opb_am[i] >> CH->ams;
+			e1 += AM & S1->AMmask; e2 += AM & S2->AMmask; e3 += AM & S3->AMmask; e4 += AM & S4->AMmask;
+		}
+		{
+			INT32 o = fbp + fbc;
+			fbp = fbc; fbc = 0;
+			if (e1 < ENV_QUIET) OPB_OP(fbc, ph1, e1, fb ? ((o << fb) >> FREQ_SH) : 0);
+		}
+		if (alg <= 2 || alg == 5) m2v = memv;
+		if (alg == 0 || (alg >= 3 && alg <= 6)) c1v = fbp;
+		if (alg == 2 || alg == 5) c2v = fbp;
+		if (alg == 3) c2v = memv;
+		if (alg == 1 || alg == 5) memn = fbp;
+		if (alg == 4 || alg == 6 || alg == 7) memn = memv;
+		if (alg == 7) outv = fbp;
+
+		if (e3 < ENV_QUIET) { if (alg <= 4) OPB_OP(c2v, ph3, e3, (m2v << 15) >> FREQ_SH); else OPB_OP(outv, ph3, e3, (m2v << 15) >> FREQ_SH); }
+		if (e2 < ENV_QUIET) { if (alg <= 3) OPB_OP(memn, ph2, e2, (c1v << 15) >> FREQ_SH); else OPB_OP(outv, ph2, e2, (c1v << 15) >> FREQ_SH); }
+		if (e4 < ENV_QUIET) OPB_OP(outv, ph4, e4, (c2v << 15) >> FREQ_SH);
+		memv = memn;
+		opb_l[i] += outv & panl;
+		opb_r[i] += outv & panr;
+
+		if (lfo && CH->pms) {
+			LFO_PM = opb_pm[i];
+			S1->phase = ph1; S2->phase = ph2; S3->phase = ph3; S4->phase = ph4;
+			if ((OPN->ST.mode & 0xC0) && chnum == 2) {
+				update_phase_lfo_slot(OPN, S1, CH->pms, OPN->SL3.block_fnum[1]);
+				update_phase_lfo_slot(OPN, S2, CH->pms, OPN->SL3.block_fnum[2]);
+				update_phase_lfo_slot(OPN, S3, CH->pms, OPN->SL3.block_fnum[0]);
+				update_phase_lfo_slot(OPN, S4, CH->pms, CH->block_fnum);
+			} else update_phase_lfo_channel(OPN, CH);
+			ph1 = S1->phase; ph2 = S2->phase; ph3 = S3->phase; ph4 = S4->phase;
+		} else { ph1 += f1; ph2 += f2; ph3 += f3; ph4 += f4; }
+
+		while (n) {
+			cnt++; n--;
+			if ((cnt & egm) || egm == (UINT32)~0) continue;
+			S1->phase = ph1; S2->phase = ph2; S3->phase = ph3; S4->phase = ph4;
+			egm = opb_tick(OPN, CH, cnt);
+			ph1 = S1->phase; ph2 = S2->phase; ph3 = S3->phase; ph4 = S4->phase;
+			t1 = S1->vol_out; t2 = S2->vol_out; t3 = S3->vol_out; t4 = S4->vol_out;
+		}
+	}
+	S1->phase = ph1; S2->phase = ph2; S3->phase = ph3; S4->phase = ph4;
+	CH->op1_out[0] = fbp; CH->op1_out[1] = fbc; CH->mem_value = memv;
+}
+#define OPB_FN(a) \
+static __attribute__((noinline)) void opb_v##a(FM_OPN *O, FM_CH *C, INT32 c, INT32 n, UINT32 k, UINT32 l, UINT32 r) { opb_voice(O, C, c, n, k, l, r, a, 0); } \
+static __attribute__((noinline)) void opb_w##a(FM_OPN *O, FM_CH *C, INT32 c, INT32 n, UINT32 k, UINT32 l, UINT32 r) { opb_voice(O, C, c, n, k, l, r, a, 1); }
+OPB_FN(0) OPB_FN(1) OPB_FN(2) OPB_FN(3) OPB_FN(4) OPB_FN(5) OPB_FN(6) OPB_FN(7)
+typedef void (*opb_fn)(FM_OPN*, FM_CH*, INT32, INT32, UINT32, UINT32, UINT32);
+static const opb_fn opb_tab[2][8] = { { opb_v0, opb_v1, opb_v2, opb_v3, opb_v4, opb_v5, opb_v6, opb_v7 }, { opb_w0, opb_w1, opb_w2, opb_w3, opb_w4, opb_w5, opb_w6, opb_w7 } };
+
+/* callado del todo y sin nada pendiente (al pulsar una nota la fase empieza de cero) */
+static INT32 opb_silent(FM_CH *CH)
+{
+	INT32 k;
+	if (CH->op1_out[0] | CH->op1_out[1] | CH->mem_value) return 0;
+	for (k = 0; k < 4; k++) {
+		FM_SLOT *S = &CH->SLOT[k];
+		if (S->state != EG_OFF && !(S->state == EG_SUS && !(S->ssg & 0x08))) return 0;
+		if (S->volume < MAX_ATT_INDEX || S->vol_out < ENV_QUIET) return 0;
+	}
+	return 1;
+}
+
+static void opb_render(FM_OPN *OPN, FM_CH *CH, INT32 dac, INT32 dacout, FMSAMPLE *bufL, FMSAMPLE *bufR, INT32 length)
+{
+	while (length > 0) {
+		INT32 len = length > OPB ? OPB : length, i, c, lfo = OPN->lfo_inc != 0;
+		const UINT32 cnt0 = OPN->eg_cnt; UINT32 cnt = cnt0;
+		for (i = 0; i < len; i++) {
+			INT32 n = 0;
+			if (lfo) { advance_lfo(OPN); opb_am[i] = LFO_AM; opb_pm[i] = LFO_PM; }
+			OPN->eg_timer += OPN->eg_timer_add;
+			while (OPN->eg_timer >= OPN->eg_timer_overflow) { OPN->eg_timer -= OPN->eg_timer_overflow; n++; }
+			opb_egn[i] = n; cnt += n;
+			opb_l[i] = opb_r[i] = 0;
+		}
+		for (c = 0; c < 6; c++) {
+			const UINT32 pl = OPN->pan[c * 2], pr = OPN->pan[c * 2 + 1];
+			if (c == 5 && dac) {
+				if (dacout) for (i = 0; i < len; i++) { opb_l[i] += dacout & pl; opb_r[i] += dacout & pr; }
+				if (!opb_silent(&CH[5])) for (i = cnt0 + 1; (UINT32)i != cnt + 1; i++) opb_tick(OPN, &CH[5], i);
+				continue;
+			}
+			if (opb_silent(&CH[c])) continue;
+			opb_tab[lfo && (CH[c].pms || ((CH[c].SLOT[0].AMmask | CH[c].SLOT[1].AMmask | CH[c].SLOT[2].AMmask | CH[c].SLOT[3].AMmask)))][CH[c].ALGO & 7](OPN, &CH[c], c, len, cnt0, pl, pr);
+		}
+		OPN->eg_cnt = cnt;
+		for (i = 0; i < len; i++) {
+			INT32 l = opb_l[i], r = opb_r[i];
+			Limit(l, MAXOUT, MINOUT); Limit(r, MAXOUT, MINOUT);
+			bufL[i] = l; bufR[i] = r;
+		}
+		bufL += len; bufR += len; length -= len;
+	}
+}
+
 void YM2612UpdateOne(int num, INT16 **buffer, int length)
 {
 	YM2612 *F2612 = &(FM2612[num]);
@@ -4269,81 +4442,7 @@ void YM2612UpdateOne(int num, INT16 **buffer, int length)
 	refresh_fc_eg_chan( OPN, cch[4] );
 	refresh_fc_eg_chan( OPN, cch[5] );
 
-	/* buffering */
-	for(i=0; i < length ; i++)
-	{
-
-		advance_lfo(OPN);
-
-		/* clear outputs */
-		out_fm[0] = 0;
-		out_fm[1] = 0;
-		out_fm[2] = 0;
-		out_fm[3] = 0;
-		out_fm[4] = 0;
-		out_fm[5] = 0;
-		
-		/* calculate FM */
-		chan_calc(OPN, cch[0], 0 );
-		chan_calc(OPN, cch[1], 1 );
-		chan_calc(OPN, cch[2], 2 );
-		chan_calc(OPN, cch[3], 3 );
-		chan_calc(OPN, cch[4], 4 );
-		if( dacen )
-			*cch[5]->connect4 += dacout;
-		else
-			chan_calc(OPN, cch[5], 5 );
-
-		/* advance envelope generator */
-		OPN->eg_timer += OPN->eg_timer_add;
-		while (OPN->eg_timer >= OPN->eg_timer_overflow)
-		{
-			OPN->eg_timer -= OPN->eg_timer_overflow;
-			OPN->eg_cnt++;
-
-			advance_eg_channel(OPN, &cch[0]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[1]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[2]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[3]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[4]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[5]->SLOT[SLOT1]);
-		}
-
-		{
-			int lt,rt;
-
-			lt  = ((out_fm[0]>>0) & OPN->pan[0]);
-			rt  = ((out_fm[0]>>0) & OPN->pan[1]);
-			lt += ((out_fm[1]>>0) & OPN->pan[2]);
-			rt += ((out_fm[1]>>0) & OPN->pan[3]);
-			lt += ((out_fm[2]>>0) & OPN->pan[4]);
-			rt += ((out_fm[2]>>0) & OPN->pan[5]);
-			lt += ((out_fm[3]>>0) & OPN->pan[6]);
-			rt += ((out_fm[3]>>0) & OPN->pan[7]);
-			lt += ((out_fm[4]>>0) & OPN->pan[8]);
-			rt += ((out_fm[4]>>0) & OPN->pan[9]);
-			lt += ((out_fm[5]>>0) & OPN->pan[10]);
-			rt += ((out_fm[5]>>0) & OPN->pan[11]);
-			
-			lt >>= FINAL_SH;
-			rt >>= FINAL_SH;
-
-			Limit( lt, MAXOUT, MINOUT );
-			Limit( rt, MAXOUT, MINOUT );
-
-			#ifdef SAVE_SAMPLE
-				SAVE_ALL_CHANNELS
-			#endif
-
-			/* buffering */
-			bufL[i] = lt;
-			bufR[i] = rt;
-		}
-
-		/* timer A control */
-		INTERNAL_TIMER_A( State , cch[2] )
-	}
-	INTERNAL_TIMER_B(State,length)
+	opb_render(OPN, F2612->CH, F2612->dacen, dacout, bufL, bufR, length);
 
 }
 

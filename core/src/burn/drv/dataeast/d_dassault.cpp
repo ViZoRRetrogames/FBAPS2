@@ -295,7 +295,7 @@ static UINT16 __fastcall dassault_main_read_word(UINT32 address)
 			return DrvDips[1];
 
 		case 0x1c0008:
-			return (DrvInputs[2] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0xf7) | (deco16_vblank & 0x08));
 
 		case 0x1c000a:
 		case 0x1c000c:
@@ -332,7 +332,7 @@ static UINT8 __fastcall dassault_main_read_byte(UINT32 address)
 
 		case 0x1c0008:
 		case 0x1c0009:
-			return (DrvInputs[2] & 0xf7) | (deco16_vblank & 0x08);
+			return SEK_STABLE_READ(), ((DrvInputs[2] & 0xf7) | (deco16_vblank & 0x08));
 
 		case 0x1c000a:
 		case 0x1c000b:
@@ -352,7 +352,7 @@ static UINT16 __fastcall dassault_sub_read_word(UINT32 address)
 	{
 		case 0x100004:
 		case 0x100005:
-			return (deco16_vblank ? 0xffff : 0);
+			return SEK_STABLE_READ(), ((deco16_vblank ? 0xffff : 0));
 	}
 
 	return 0;
@@ -364,7 +364,7 @@ static UINT8 __fastcall dassault_sub_read_byte(UINT32 address)
 	{
 		case 0x100004:
 		case 0x100005:
-			return (deco16_vblank ? 0xff : 0);
+			return SEK_STABLE_READ(), ((deco16_vblank ? 0xff : 0));
 	}
 
 	return 0;
@@ -878,8 +878,9 @@ static INT32 DrvFrame()
 
 	for (INT32 i = 0; i < nInterleave; i++)
 	{
+		if (i != 248 && i != nInterleave - 1 && !(i & 1)) continue;	// PS2: dos lineas de golpe (los dos 68000 se hablan)
 		SekOpen(0);
-		nCyclesDone[0] += SekRun(nCyclesTotal[0] / nInterleave);
+		nCyclesDone[0] += SekRun((i + 1) * (nCyclesTotal[0] / nInterleave) - nCyclesDone[0]);
 		if (i == (nInterleave - 1)) SekSetIRQLine(4, CPU_IRQSTATUS_AUTO);
 		SekClose();
 
@@ -892,8 +893,8 @@ static INT32 DrvFrame()
 
 		if (i == 248) deco16_vblank = 0x08;
 
-		if (pBurnSoundOut && i%7 == 6) {
-			INT32 nSegmentLength = nBurnSoundLen / (nInterleave / 7);
+		if (pBurnSoundOut && ((i & 15) == 15 || i == nInterleave - 1)) {
+			INT32 nSegmentLength = nBurnSoundLen * (i + 1) / nInterleave - nSoundBufferPos;
 			INT16* pSoundBuf = pBurnSoundOut + (nSoundBufferPos << 1);
 			deco16SoundUpdate(pSoundBuf, nSegmentLength);
 			nSoundBufferPos += nSegmentLength;

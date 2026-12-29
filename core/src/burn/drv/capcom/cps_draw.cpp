@@ -1,6 +1,11 @@
 #include "cps.h"
 // CPS - Draw
 
+extern INT32 nCpsGsActive;
+INT32 CpsGsBegin();
+void CpsGsStar(INT32 colour, INT32 x, INT32 y);
+extern INT32 nCpsPalForce;
+
 UINT8 CpsRecalcPal = 0;			// Flag - If it is 1, recalc the whole palette
 
 static INT32 LayerCont;
@@ -215,7 +220,8 @@ static INT32 DrawStar(INT32 nLayer)
 
 			if (nStarXPos < 384 && nStarYPos < 224) {
 				nStarColour = ((nStarColour & 0xE0) >> 1) + ((GetCurrentFrame() >> 4) & 0x0F);
-				PutPix(pBurnDraw + (nBurnPitch * nStarYPos) + (nBurnBpp * nStarXPos), CpsPal[0x0800 + (nLayer << 9) + nStarColour]);
+				if (nCpsGsActive) CpsGsStar(0x0800 + (nLayer << 9) + nStarColour, nStarXPos, nStarYPos);
+				else PutPix(pBurnDraw + (nBurnPitch * nStarYPos) + (nBurnBpp * nStarXPos), CpsPal[0x0800 + (nLayer << 9) + nStarColour]);
 			}
 		}
 	}
@@ -493,7 +499,7 @@ static void DoDraw(INT32 Recalc)
 	if (CpsRecalcPal || bCpsUpdatePalEveryFrame) GetPalette(0, 6);
 	if (Recalc || bCpsUpdatePalEveryFrame) CpsPalUpdate(CpsSavePal);		// recalc whole palette if needed
 	
-	CpsClearScreen();
+	if (Cps == 2 || !CpsGsBegin()) CpsClearScreen();
 
 	CpsLayersDoX();
 }
@@ -508,6 +514,7 @@ INT32 CpsDraw()
 
 INT32 CpsRedraw()
 {
+	nCpsPalForce = 1;
 	DoDraw(1);
 
 	CpsRecalcPal = 0;

@@ -1,6 +1,7 @@
 #include "burnint.h"
 #include "m6502_intf.h"
 #include <stddef.h>
+#include "ps2_idle.h"
 
 #define MAX_CPU		8
 
@@ -8,7 +9,8 @@ INT32 nM6502Count = 0;
 static INT32 nActiveCPU = 0;
 
 static M6502Ext *m6502CPUContext[MAX_CPU] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-static M6502Ext *pCurrentCPU;
+M6502Ext *pM6502Current;
+#define pCurrentCPU pM6502Current
 static INT32 nM6502CyclesDone[MAX_CPU];
 INT32 nM6502CyclesTotal;
 
@@ -487,7 +489,10 @@ UINT8 M6502ReadByte(UINT16 Address)
 	
 	// check handler
 	if (pCurrentCPU->ReadByte != NULL) {
-		return pCurrentCPU->ReadByte(Address);
+		ps2_hwread_stable = 0;
+		UINT8 r = pCurrentCPU->ReadByte(Address);
+		if (!ps2_hwread_stable) ps2cpu_wcount++;	// PS2: puede depender del tiempo
+		return r;
 	}
 	
 	return 0;
@@ -500,12 +505,13 @@ void M6502WriteByte(UINT16 Address, UINT8 Data)
 	// check mem map
 	UINT8 * pr = pCurrentCPU->pMemMap[0x100 | (Address >> 8)];
 	if (pr != NULL) {
-		pr[Address & 0xff] = Data;
+		PS2_IDLE_RAMWRITE(&pr[Address & 0xff], Data);
 		return;
 	}
 	
 	// check handler
 	if (pCurrentCPU->WriteByte != NULL) {
+		ps2cpu_wcount++;
 		pCurrentCPU->WriteByte(Address, Data);
 		return;
 	}

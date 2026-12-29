@@ -31,8 +31,8 @@ struct k054539_channel {
 	UINT32 pfrac;
 	INT32 val;
 	INT32 pval;
-	double lvol;
-	double rvol;
+	INT32 lvol;		// 14 bits de decimales
+	INT32 rvol;
 };
 
 struct k054539_info {
@@ -64,6 +64,37 @@ struct k054539_info {
 };
 
 static k054539_info Chips[2];
+
+// PS2: la consola calcula los numeros de doble precision por software, y aqui se usaban
+// en cada muestra. Los volumenes se pasan a enteros (14 bits de decimales) y solo se
+// recalculan cuando cambia el registro. La diferencia con el original es de 1 parte
+// en 32768 como mucho.
+struct k054539_fixvol { INT32 vol, bval, pan; float gain; INT32 l, r, rb; };
+static k054539_fixvol k054539_fix[2][8];
+
+static k054539_fixvol *k054539_getvol(INT32 chip, INT32 ch, const UINT8 *base1)
+{
+	k054539_fixvol *f = &k054539_fix[chip][ch];
+	const INT32 vol = base1[3], bval = (vol + base1[4] > 255) ? 255 : vol + base1[4];
+	const float gain = Chips[chip].k054539_gain[ch];
+	INT32 pan = base1[5];
+	// DJ Main: 81-87 right, 88 middle, 89-8f left
+	if (pan >= 0x81 && pan <= 0x8f) pan -= 0x81;
+	else if (pan >= 0x11 && pan <= 0x1f) pan -= 0x11;
+	else pan = 0x18 - 0x11;
+
+	if (f->vol != vol || f->bval != bval || f->pan != pan || f->gain != gain) {
+		const double cap = 1.80;
+		double l = Chips[chip].voltab[vol] * Chips[chip].pantab[pan] * gain;
+		double r = Chips[chip].voltab[vol] * Chips[chip].pantab[0xe - pan] * gain;
+		double b = Chips[chip].voltab[bval] * gain / 2;
+		f->vol = vol; f->bval = bval; f->pan = pan; f->gain = gain;
+		f->l = (INT32)((l > cap ? cap : l) * 16384.0 + 0.5);
+		f->r = (INT32)((r > cap ? cap : r) * 16384.0 + 0.5);
+		f->rb = (INT32)((b > cap ? cap : b) * 16384.0 + 0.5);
+	}
+	return f;
+}
 static k054539_info *info;
 
 // for resampling
@@ -408,13 +439,21 @@ void K054539Update(INT32 chip, INT16 *outputs, INT32 samples_len)
 	INT16 *pBufL = soundbuf[chip] + 0 * 4096 + 5 + nPosition[chip];
 	INT16 *pBufR = soundbuf[chip] + 1 * 4096 + 5 + nPosition[chip];
 
-	for (INT32 sample = 0; sample < (nSamplesNeeded - nPosition[chip]); sample++) {
-		double lval, rval;
+	const INT32 upd = k054539_regupdate();
+	const INT32 rev = !(info->k054539_flags & K054539_DISABLE_REVERB);
+	k054539_fixvol *fv[8];
+	INT32 outl[2], outr[2];		// volumen final con 12 bits de decimales
+	for (INT32 ch = 0; ch < 8; ch++) fv[ch] = k054539_getvol(chip, ch, info->regs + 0x20 * ch);
+	for (INT32 k = 0; k < 2; k++) {
+		const INT32 v = (INT32)(info->volume[k] * 4096.0f + 0.5f);
+		outl[k] = (info->output_dir[k] & BURN_SND_ROUTE_LEFT) ? v : 0;
+		outr[k] = (info->output_dir[k] & BURN_SND_ROUTE_RIGHT) ? v : 0;
+	}
 
-		if(!(info->k054539_flags & K054539_DISABLE_REVERB))
-			lval = rval = rbase[info->reverb_pos];
-		else
-			lval = rval = 0;
+	for (INT32 sample = 0; sample < (nSamplesNeeded - nPosition[chip]); sample++) {
+		INT32 lval, rval;		// 8 bits de decimales
+
+		lval = rval = rev ? rbase[info->reverb_pos] * 256 : 0;
 		rbase[info->reverb_pos] = 0;
 
 		for(INT32 ch=0; ch<8; ch++)
@@ -424,35 +463,6 @@ void K054539Update(INT32 chip, INT16 *outputs, INT32 samples_len)
 				struct k054539_channel *chan = info->channels + ch;
 
 				INT32 delta = base1[0x00] | (base1[0x01] << 8) | (base1[0x02] << 16);
-
-				INT32 vol = base1[0x03];
-
-				INT32 bval = vol + base1[0x04];
-				if (bval > 255)
-					bval = 255;
-
-				INT32 pan = base1[0x05];
-				// DJ Main: 81-87 right, 88 middle, 89-8f left
-				if (pan >= 0x81 && pan <= 0x8f)
-					pan -= 0x81;
-				else if (pan >= 0x11 && pan <= 0x1f)
-					pan -= 0x11;
-				else
-					pan = 0x18 - 0x11;
-
-				float cur_gain = info->k054539_gain[ch];
-
-				double lvol = info->voltab[vol] * info->pantab[pan] * cur_gain;
-				if (lvol > VOL_CAP)
-					lvol = VOL_CAP;
-
-				double rvol = info->voltab[vol] * info->pantab[0xe - pan] * cur_gain;
-				if (rvol > VOL_CAP)
-					rvol = VOL_CAP;
-
-				double rbvol= info->voltab[bval] * cur_gain / 2;
-				if (rbvol > VOL_CAP)
-					rbvol = VOL_CAP;
 
 				INT32 rdelta = (base1[6] | (base1[7] << 8)) >> 3;
 				rdelta = (rdelta + info->reverb_pos) & 0x3fff;
@@ -576,25 +586,26 @@ void K054539Update(INT32 chip, INT16 *outputs, INT32 samples_len)
 					//LOG(("Unknown sample type %x for channel %d\n", base2[0] & 0xc, ch));
 					break;
 				}
-				lval += cur_val * lvol;
-				rval += cur_val * rvol;
-				rbase[(rdelta + info->reverb_pos) & 0x1fff] += INT16(cur_val*rbvol);
+				lval += (cur_val * fv[ch]->l) >> 6;
+				rval += (cur_val * fv[ch]->r) >> 6;
+				rbase[(rdelta + info->reverb_pos) & 0x1fff] += (INT16)((cur_val * fv[ch]->rb) / 16384);
 
-				chan->lvol = lvol;
-				chan->rvol = rvol;
+				chan->lvol = fv[ch]->l;
+				chan->rvol = fv[ch]->r;
 
 				chan->pos = cur_pos;
 				chan->pfrac = cur_pfrac;
 				chan->pval = cur_pval;
 				chan->val = cur_val;
 
-				if(k054539_regupdate()) {
+				if(upd) {
 					base1[0x0c] = cur_pos     & 0xff;
 					base1[0x0d] = cur_pos>> 8 & 0xff;
 					base1[0x0e] = cur_pos>>16 & 0xff;
 				}
 			} else { // get rampy to remove dc offset clicks -dink [Dec. 1, 2017]
 				struct k054539_channel *chan = info->channels + ch;
+				if (chan->val == 0) continue;	// PS2: ya en reposo
 
 				if (chan->val > 0) {
 					chan->val -= ((chan->val >  4) ? 4 : 1);
@@ -602,27 +613,14 @@ void K054539Update(INT32 chip, INT16 *outputs, INT32 samples_len)
 					chan->val += ((chan->val < -4) ? 4 : 1);
 				}
 
-				lval += chan->val * chan->lvol;
-				rval += chan->val * chan->rvol;
+				lval += (chan->val * chan->lvol) >> 6;
+				rval += (chan->val * chan->rvol) >> 6;
 			}
 		info->reverb_pos = (info->reverb_pos + 1) & 0x1fff;
 
-		INT32 nLeftSample = 0, nRightSample = 0;
-
-		if ((info->output_dir[BURN_SND_K054539_ROUTE_1] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)(lval * info->volume[BURN_SND_K054539_ROUTE_1]);
-		}
-		if ((info->output_dir[BURN_SND_K054539_ROUTE_1] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)(rval * info->volume[BURN_SND_K054539_ROUTE_1]);
-		}
-
-		if ((info->output_dir[BURN_SND_K054539_ROUTE_2] & BURN_SND_ROUTE_LEFT) == BURN_SND_ROUTE_LEFT) {
-			nLeftSample += (INT32)(lval * info->volume[BURN_SND_K054539_ROUTE_2]);
-		}
-		if ((info->output_dir[BURN_SND_K054539_ROUTE_2] & BURN_SND_ROUTE_RIGHT) == BURN_SND_ROUTE_RIGHT) {
-			nRightSample += (INT32)(rval * info->volume[BURN_SND_K054539_ROUTE_2]);
-		}
-
+		INT32 nLeftSample  = (INT32)(((INT64)lval * outl[0] + (INT64)lval * outl[1]) >> 20);
+		INT32 nRightSample = (INT32)(((INT64)rval * outr[0] + (INT64)rval * outr[1]) >> 20);
+		
 		pBufL[0] = BURN_SND_CLIP(nLeftSample);  pBufL++;
 		pBufR[0] = BURN_SND_CLIP(nRightSample); pBufR++;
 	}
